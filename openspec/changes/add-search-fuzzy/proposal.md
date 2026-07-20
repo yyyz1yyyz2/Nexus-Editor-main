@@ -28,7 +28,7 @@ behaviour is preserved unchanged, so the risk to current API consumers is zero.
     `positions` is the list of matched character offsets inside `[from, to)` for
     fine-grained highlighting.
   - `findFuzzyMatches(doc, query, opts)` — returns non-overlapping,
-    highest-scoring `SearchMatch[]` in document order (greedy, left-to-right)
+    document-order `SearchMatch[]` (greedy, left-to-right, first match wins)
     for highlight + navigation.
   - `replaceAllFuzzyMatches(doc, query, replacement, opts)` — returns a new
     document string with every fuzzy match replaced.
@@ -112,15 +112,15 @@ output is byte-for-byte identical to today.
 | ID  | Priority | Requirement | Acceptance criteria |
 |-----|----------|-------------|---------------------|
 | R1  | P0 | `fuzzyMatch(query, text, opts)` returns a scored subsequence match or `null`. | Returns `null` when `query` is empty or not a subsequence. Otherwise returns `{ score, from, to, text, positions }`; `positions` lists matched offsets in `[from, to)`. Consecutive / word-boundary / start-of-word / camelCase hits score higher; gaps reduce score. `caseSensitive` honoured. |
-| R2  | P0 | `findFuzzyMatches(doc, query, opts)` returns `SearchMatch[]` for the whole doc. | Non-overlapping, greedy highest-score matches in document order. Empty array when no match or `query` empty. Pure (no DOM, no CM). |
+| R2  | P0 | `findFuzzyMatches(doc, query, opts)` returns `SearchMatch[]` for the whole doc. | Non-overlapping, greedy, left-to-right matches in document order. Empty array when no match or `query` empty. Pure (no DOM, no CM). |
 | R3  | P0 | `replaceAllFuzzyMatches(doc, query, replacement, opts)` returns a replaced doc. | Every fuzzy match (per R2) replaced; all other text unchanged; returns original `doc` when nothing matches. |
-| R4  | P0 | `SearchOptions.fuzzy` delegates `findSearchMatches` / `replaceAllMatches`. | When `fuzzy` truthy **and** `regexp` falsy, the two functions route to the fuzzy module. When `fuzzy` falsy, behaviour is unchanged. `fuzzy + regexp` → regexp wins (fuzzy ignored). |
+| R4  | P0 | `SearchOptions.fuzzy` delegates `findSearchMatches` / `replaceAllMatches`. | When `fuzzy` truthy **and** `regexp` falsy, the two functions route to the fuzzy module. When `fuzzy` falsy, behaviour is unchanged. `fuzzy + regexp` → fuzzy wins (regexp ignored). |
 | R5  | P0 | Search panel exposes a `Fuzzy` checkbox (i18n key `fuzzy`). | Checkbox present; label overridable via `SearchPluginLabels.fuzzy`. Enabling it disables / ignores `regexp` and `wholeWord` (mutual exclusion, fuzzy priority). Toggling updates the active query. |
 | R6  | P0 | Fuzzy hits are highlighted via CSS `::highlight`, reusing `getCssHighlightSupport` / `TableSearchHighlighter`. | When CSS highlight is unsupported, degrades gracefully (no throw, no highlight). Match + selected styles reuse the existing registry/style pattern. |
 | R7  | P0 | Fuzzy-aware Next / Previous navigation. | Selecting next/previous moves the cursor selection to the next/previous fuzzy match in document order and scrolls it into view; wraps at boundaries. |
 | R8  | P1 | Fuzzy-aware "select all" matches. | A control selects every fuzzy match in the document (equivalent to `selectMatches` for fuzzy). |
 | R9  | P1 | Accessibility for the fuzzy mode. | The `Fuzzy` toggle has a correct `aria-label` / role; the panel announces match count and current match index (e.g. "3 of 12") for fuzzy results. |
-| R10 | P2 | Configurable scoring weights. | `opts.scoring` exposes tunable weights (boundary bonus, gap penalty, etc.) without changing the default behaviour when omitted. |
+| R10 | Deferred | Configurable scoring weights. | **Not part of this change.** Scoring uses fixed, exported constants (`BASE_HIT`, `BONUS_*`, `GAP_PENALTY`) for deterministic behaviour and tests. A future change may add `opts.scoring` to tune weights without altering defaults. |
 | R11 | P2 | Public matcher API exposure. | `fuzzyMatch` / `findFuzzyMatches` / `replaceAllFuzzyMatches` are exported from the package entry for host reuse. |
 
 ## Open Questions

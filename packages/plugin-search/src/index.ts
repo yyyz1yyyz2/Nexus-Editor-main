@@ -14,16 +14,32 @@ import {
   selectMatches,
   setSearchQuery
 } from "@codemirror/search";
+import { EditorState, EditorSelection, StateEffect, StateField } from "@codemirror/state";
 import {
+  EditorView,
   keymap,
   runScopeHandlers,
   ViewPlugin,
-  type EditorView,
   type Panel,
   type ViewUpdate
 } from "@codemirror/view";
 
 import type { NexusPlugin } from "@floatboat/nexus-core";
+import { findFuzzyMatches, replaceAllFuzzyMatches } from "./fuzzy";
+
+// Re-export the fuzzy matcher (functions + fixed scoring constants + types) so
+// host applications can reuse it independently of the search panel.
+export {
+  BASE_HIT,
+  BONUS_BOUNDARY,
+  BONUS_CONSECUTIVE,
+  BONUS_FIRST_CHAR,
+  GAP_PENALTY,
+  findFuzzyMatches,
+  fuzzyMatch,
+  replaceAllFuzzyMatches
+} from "./fuzzy";
+export type { FuzzyMatch, FuzzyOptions } from "./fuzzy";
 
 export interface SearchMatch {
   from: number;
@@ -35,6 +51,8 @@ export interface SearchOptions {
   caseSensitive?: boolean;
   wholeWord?: boolean;
   regexp?: boolean;
+  /** Opt-in subsequence / fuzzy matching. Ignored unless `regexp` is falsy. */
+  fuzzy?: boolean;
 }
 
 export interface SearchHistoryStorage {
@@ -80,6 +98,7 @@ export interface SearchPluginLabels {
   matchCase: string;
   regexp: string;
   byWord: string;
+  fuzzy: string;
   replaceNext: string;
   replaceAll: string;
   close: string;
@@ -96,6 +115,7 @@ const DEFAULT_LABELS: SearchPluginLabels = {
   matchCase: "Match case",
   regexp: "Regexp",
   byWord: "By word",
+  fuzzy: "Fuzzy",
   replaceNext: "Replace",
   replaceAll: "Replace all",
   close: "Close"
@@ -489,6 +509,247 @@ const tableSearchHighlightPlugin = ViewPlugin.fromClass(
   }
 );
 
+const FUZZY_SEARCH_HIGHLIGHT_PREFIX = "nexus-fuzzy-search";
+let nextFuzzySearchHighlightId = 0;
+
+/** Snapshot of the active fuzzy query, kept in the editor state. */
+interface FuzzyQueryState {
+  enabled: boolean;
+  query: string;
+  caseSensitive: boolean;
+}
+
+/** Carries the active fuzzy query into the editor state. */
+const setFuzzyQuery = StateEffect.define<FuzzyQueryState>();
+
+/** Holds the active fuzzy query; updated exclusively by `setFuzzyQuery`. */
+const fuzzyQueryField = StateField.define<FuzzyQueryState>({
+  create: () => ({ enabled: false, query: "", caseSensitive: false }),
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setFuzzyQuery)) {
+        return effect.value;
+      }
+    }
+    return value;
+  }
+});
+
+interface FuzzySearchHighlightNames {
+  match: string;
+  selected: string;
+  styleId: string;
+}
+
+function createFuzzySearchHighlightNames(): FuzzySearchHighlightNames {
+  const id = ++nextFuzzySearchHighlightId;
+  return {
+    match: `${FUZZY_SEARCH_HIGHLIGHT_PREFIX}-${id}-match`,
+    selected: `${FUZZY_SEARCH_HIGHLIGHT_PREFIX}-${id}-selected`,
+    styleId: `${FUZZY_SEARCH_HIGHLIGHT_PREFIX}-${id}-style`
+  };
+}
+
+function createFuzzySearchHighlightStyles(
+  doc: Document,
+  names: FuzzySearchHighlightNames
+): HTMLStyleElement {
+  const style = doc.createElement("style");
+  style.id = names.styleId;
+  style.dataset.nexusFuzzySearchHighlight = "true";
+  style.textContent = `
+::highlight(${names.match}) {
+  background-color: rgba(255, 214, 10, 0.38);
+  color: inherit;
+}
+::highlight(${names.selected}) {
+  background-color: rgba(255, 177, 0, 0.68);
+  color: inherit;
+}
+`;
+  doc.head.appendChild(style);
+  return style;
+}
+
+/**
+ * Map a `[from, to)` document range to DOM `Range`s inside the editor's
+ * `.cm-content`. Unlike the table highlighter (which maps offsets within a
+ * single rendered cell), the main editor splits the document across
+ * `.cm-line` elements, one per line, with newlines represented by element
+ * boundaries rather than text. We therefore compute the overlap per line and
+ * map local offsets into that line's text nodes — this keeps multi-line
+ * matches correct.
+ */
+function createContentTextRanges(view: EditorView, from: number, to: number): Range[] {
+  if (from >= to) {
+    return [];
+  }
+
+  const root = view.dom.querySelector(".cm-content") ?? view.dom;
+  const ownerDoc = root.ownerDocument;
+  const lineElements = Array.from(root.querySelectorAll<HTMLElement>(".cm-line"));
+
+  if (lineElements.length === 0) {
+    return createTextRanges(root, from, to);
+  }
+
+  const ranges: Range[] = [];
+  for (let index = 0; index < lineElements.length; index++) {
+    const lineNumber = index + 1;
+    let line;
+    try {
+      line = view.state.doc.line(lineNumber);
+    } catch {
+      continue;
+    }
+
+    const overlapFrom = Math.max(from, line.from);
+    const overlapTo = Math.min(to, line.to);
+    if (overlapFrom >= overlapTo) {
+      continue;
+    }
+
+    const localFrom = overlapFrom - line.from;
+    const localTo = overlapTo - line.from;
+    const walker = ownerDoc.createTreeWalker(lineElements[index], NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    let node = walker.nextNode();
+    while (node) {
+      const text = node.textContent ?? "";
+      const nextOffset = offset + text.length;
+      if (text.length > 0 && offset < localTo && nextOffset > localFrom) {
+        const range = ownerDoc.createRange();
+        range.setStart(node, Math.max(0, localFrom - offset));
+        range.setEnd(node, Math.min(text.length, localTo - offset));
+        ranges.push(range);
+      }
+      offset = nextOffset;
+      node = walker.nextNode();
+    }
+  }
+
+  return ranges;
+}
+
+class FuzzySearchHighlighter {
+  private readonly names = createFuzzySearchHighlightNames();
+  private registry: CssHighlightRegistry | null = null;
+  private style: HTMLStyleElement | null = null;
+  private syncScheduled = false;
+  private destroyed = false;
+
+  constructor(private readonly view: EditorView) {
+    this.sync();
+  }
+
+  sync(): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    const doc = this.view.dom.ownerDocument;
+    const support = getCssHighlightSupport(doc);
+    if (!support) {
+      this.clear();
+      return;
+    }
+
+    if (this.registry && this.registry !== support.registry) {
+      this.registry.delete(this.names.match);
+      this.registry.delete(this.names.selected);
+    }
+    this.registry = support.registry;
+
+    const fuzzy = this.view.state.field(fuzzyQueryField);
+    if (!searchPanelOpen(this.view.state) || !fuzzy.enabled || !fuzzy.query) {
+      this.clear();
+      return;
+    }
+
+    if (!this.style?.isConnected) {
+      this.style = createFuzzySearchHighlightStyles(doc, this.names);
+    }
+
+    const docText = this.view.state.doc.toString();
+    const matches = findFuzzyMatches(docText, fuzzy.query, { caseSensitive: fuzzy.caseSensitive });
+    const selection = this.view.state.selection.main;
+    const matchRanges: Range[] = [];
+    const selectedRanges: Range[] = [];
+
+    for (const match of matches) {
+      const ranges = createContentTextRanges(this.view, match.from, match.to);
+      if (match.from === selection.from && match.to === selection.to) {
+        selectedRanges.push(...ranges);
+      } else {
+        matchRanges.push(...ranges);
+      }
+    }
+
+    if (matchRanges.length > 0) {
+      support.registry.set(this.names.match, new support.Highlight(...matchRanges));
+    } else {
+      support.registry.delete(this.names.match);
+    }
+
+    if (selectedRanges.length > 0) {
+      support.registry.set(this.names.selected, new support.Highlight(...selectedRanges));
+    } else {
+      support.registry.delete(this.names.selected);
+    }
+  }
+
+  scheduleSync(): void {
+    if (this.destroyed || this.syncScheduled) {
+      return;
+    }
+    this.syncScheduled = true;
+    queueMicrotask(() => {
+      this.syncScheduled = false;
+      this.sync();
+    });
+  }
+
+  clear(): void {
+    this.registry?.delete(this.names.match);
+    this.registry?.delete(this.names.selected);
+    this.style?.remove();
+    this.style = null;
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.clear();
+    this.registry = null;
+  }
+}
+
+const fuzzySearchHighlightPlugin = ViewPlugin.fromClass(
+  class {
+    private readonly highlighter: FuzzySearchHighlighter;
+
+    constructor(view: EditorView) {
+      this.highlighter = new FuzzySearchHighlighter(view);
+    }
+
+    update(update: ViewUpdate): void {
+      const fuzzyEffect = update.transactions.some((transaction) =>
+        transaction.effects.some((effect) => effect.is(setFuzzyQuery))
+      );
+      const searchPanelChanged =
+        searchPanelOpen(update.startState) !== searchPanelOpen(update.state);
+      if (update.docChanged || update.viewportChanged) {
+        this.highlighter.scheduleSync();
+      } else if (update.selectionSet || searchPanelChanged || fuzzyEffect) {
+        this.highlighter.sync();
+      }
+    }
+
+    destroy(): void {
+      this.highlighter.destroy();
+    }
+  }
+);
+
 function resolveMaxEntries(maxEntries: number | undefined): number {
   if (maxEntries === undefined || !Number.isFinite(maxEntries)) {
     return DEFAULT_SEARCH_HISTORY_MAX_ENTRIES;
@@ -650,6 +911,10 @@ export function findSearchMatches(
     return [];
   }
 
+  if (options.fuzzy && !options.regexp) {
+    return findFuzzyMatches(doc, query, { caseSensitive: options.caseSensitive });
+  }
+
   const pattern = buildSearchPattern(query, options);
   if (!pattern) {
     return [];
@@ -678,6 +943,12 @@ export function replaceAllMatches(
 ): string {
   if (!query) {
     return doc;
+  }
+
+  if (options.fuzzy && !options.regexp) {
+    return replaceAllFuzzyMatches(doc, query, replacement, {
+      caseSensitive: options.caseSensitive
+    });
   }
 
   const pattern = buildSearchPattern(query, options);
@@ -712,6 +983,7 @@ function resolveLabels(view: EditorView, labels: Partial<SearchPluginLabels> | u
     matchCase: resolveLabel(view, labels, "matchCase", DEFAULT_LABELS.matchCase),
     regexp: resolveLabel(view, labels, "regexp", DEFAULT_LABELS.regexp),
     byWord: resolveLabel(view, labels, "byWord", DEFAULT_LABELS.byWord),
+    fuzzy: resolveLabel(view, labels, "fuzzy", DEFAULT_LABELS.fuzzy),
     replaceNext: resolveLabel(view, labels, "replaceNext", DEFAULT_LABELS.replaceNext),
     replaceAll: resolveLabel(view, labels, "replaceAll", DEFAULT_LABELS.replaceAll),
     close: resolveLabel(view, labels, "close", DEFAULT_LABELS.close)
@@ -891,6 +1163,7 @@ class NexusSearchPanel implements Panel {
   private readonly caseField: HTMLInputElement;
   private readonly regexpField: HTMLInputElement;
   private readonly wholeWordField: HTMLInputElement;
+  private readonly fuzzyField: HTMLInputElement;
   private readonly labels: SearchPluginLabels;
   private readonly history: SearchHistoryController;
   private readonly replaceRow?: HTMLDivElement;
@@ -925,6 +1198,12 @@ class NexusSearchPanel implements Panel {
     this.caseField = this.createCheckbox("markdown-search-case-toggle", "case", this.query.caseSensitive);
     this.regexpField = this.createCheckbox("markdown-search-regexp-toggle", "re", this.query.regexp);
     this.wholeWordField = this.createCheckbox("markdown-search-word-toggle", "word", this.query.wholeWord);
+    this.fuzzyField = this.createCheckbox(
+      "markdown-search-fuzzy-toggle",
+      "fuzzy",
+      false,
+      resolvedLabels.fuzzy
+    );
 
     this.dom = document.createElement("div");
     this.dom.className = "cm-search nexus-search-panel";
@@ -946,13 +1225,13 @@ class NexusSearchPanel implements Panel {
     navigationGroup.className = "nexus-search-button-group";
     navigationGroup.append(
       createIconButton("markdown-search-prev", "prev", resolvedLabels.previous, "previous", () =>
-        this.submitSearch(() => findPrevious(view))
+        this.handleNavigation("prev")
       ),
       createIconButton("markdown-search-next", "next", resolvedLabels.next, "next", () =>
-        this.submitSearch(() => findNext(view))
+        this.handleNavigation("next")
       ),
       createIconButton("markdown-search-all", "select", resolvedLabels.all, "all", () =>
-        this.submitSearch(() => selectMatches(view))
+        this.handleSelectAll()
       )
     );
 
@@ -961,6 +1240,7 @@ class NexusSearchPanel implements Panel {
       createLabel(this.caseField, resolvedLabels.matchCase),
       createLabel(this.regexpField, resolvedLabels.regexp),
       createLabel(this.wholeWordField, resolvedLabels.byWord),
+      createLabel(this.fuzzyField, resolvedLabels.fuzzy),
       navigationGroup
     ];
     if (this.replaceToggle) {
@@ -1043,18 +1323,49 @@ class NexusSearchPanel implements Panel {
     return input;
   }
 
-  private createCheckbox(testId: string, name: string, checked: boolean): HTMLInputElement {
+  private createCheckbox(
+    testId: string,
+    name: string,
+    checked: boolean,
+    label?: string
+  ): HTMLInputElement {
     const input = document.createElement("input");
     input.dataset.testId = testId;
     input.type = "checkbox";
     input.name = name;
     input.setAttribute("form", "");
     input.checked = checked;
+    input.setAttribute("role", "checkbox");
+    if (label) {
+      input.setAttribute("aria-label", label);
+      input.title = label;
+    }
     input.addEventListener("change", () => this.commit());
     return input;
   }
 
   private commit(): void {
+    const fuzzyEnabled = this.fuzzyField.checked;
+    this.syncExclusiveToggles();
+
+    const disabledFuzzy = setFuzzyQuery.of({ enabled: false, query: "", caseSensitive: false });
+
+    if (fuzzyEnabled) {
+      this.view.dispatch({
+        effects: [
+          setFuzzyQuery.of({
+            enabled: true,
+            query: this.searchField.value,
+            caseSensitive: this.caseField.checked
+          }),
+          // Clear the literal CM6 query so it does not highlight/navigate while
+          // fuzzy matching is active (mutual exclusion; design Decision C).
+          setSearchQuery.of(new SearchQuery({ search: "" }))
+        ]
+      });
+      return;
+    }
+
     const query = new SearchQuery({
       search: this.searchField.value,
       caseSensitive: this.caseField.checked,
@@ -1065,14 +1376,111 @@ class NexusSearchPanel implements Panel {
 
     if (!query.eq(this.query)) {
       this.query = query;
-      this.view.dispatch({ effects: setSearchQuery.of(query) });
+      this.view.dispatch({ effects: [disabledFuzzy, setSearchQuery.of(query)] });
+    } else {
+      this.view.dispatch({ effects: disabledFuzzy });
     }
   }
 
-  private submitSearch(runSearchCommand: () => void): void {
+  /** Disable the regexp / whole-word toggles while Fuzzy is active (mutual exclusion). */
+  private syncExclusiveToggles(): void {
+    const disabled = this.fuzzyField.checked;
+    this.regexpField.disabled = disabled;
+    this.wholeWordField.disabled = disabled;
+  }
+
+  /** Next / Previous with fuzzy-aware routing. */
+  private handleNavigation(direction: "prev" | "next"): void {
     this.commit();
     this.history.record(this.searchField.value);
-    runSearchCommand();
+    if (this.fuzzyField.checked) {
+      this.goToFuzzyMatch(direction);
+      return;
+    }
+    if (direction === "next") {
+      findNext(this.view);
+    } else {
+      findPrevious(this.view);
+    }
+  }
+
+  /** Select-all with fuzzy-aware routing. */
+  private handleSelectAll(): void {
+    this.commit();
+    this.history.record(this.searchField.value);
+    if (this.fuzzyField.checked) {
+      this.selectAllFuzzyMatches();
+      return;
+    }
+    selectMatches(this.view);
+  }
+
+  /** Move the selection to the next / previous fuzzy match, wrapping at boundaries. */
+  private goToFuzzyMatch(direction: "prev" | "next"): void {
+    const fuzzy = this.view.state.field(fuzzyQueryField);
+    if (!fuzzy.enabled || !fuzzy.query) {
+      return;
+    }
+    const docText = this.view.state.doc.toString();
+    const matches = findFuzzyMatches(docText, fuzzy.query, { caseSensitive: fuzzy.caseSensitive });
+    if (matches.length === 0) {
+      return;
+    }
+
+    const selection = this.view.state.selection.main;
+    const currentIndex = matches.findIndex(
+      (match) => match.from === selection.from && match.to === selection.to
+    );
+
+    let targetIndex: number;
+    if (direction === "next") {
+      if (currentIndex === -1) {
+        targetIndex = matches.findIndex((match) => match.from >= selection.head);
+        if (targetIndex === -1) {
+          targetIndex = 0;
+        }
+      } else {
+        targetIndex = (currentIndex + 1) % matches.length;
+      }
+    } else {
+      if (currentIndex === -1) {
+        targetIndex = -1;
+        for (let index = 0; index < matches.length; index++) {
+          if (matches[index].to <= selection.head) {
+            targetIndex = index;
+          } else {
+            break;
+          }
+        }
+        if (targetIndex === -1) {
+          targetIndex = matches.length - 1;
+        }
+      } else {
+        targetIndex = (currentIndex - 1 + matches.length) % matches.length;
+      }
+    }
+
+    const target = matches[targetIndex];
+    const range = EditorSelection.range(target.from, target.to);
+    this.view.dispatch({
+      selection: range,
+      effects: EditorView.scrollIntoView(range, { y: "center" })
+    });
+  }
+
+  /** Select every fuzzy match as a multi-range selection. */
+  private selectAllFuzzyMatches(): void {
+    const fuzzy = this.view.state.field(fuzzyQueryField);
+    if (!fuzzy.enabled || !fuzzy.query) {
+      return;
+    }
+    const docText = this.view.state.doc.toString();
+    const matches = findFuzzyMatches(docText, fuzzy.query, { caseSensitive: fuzzy.caseSensitive });
+    if (matches.length === 0) {
+      return;
+    }
+    const ranges = matches.map((match) => EditorSelection.range(match.from, match.to));
+    this.view.dispatch({ selection: EditorSelection.create(ranges) });
   }
 
   private setReplaceExpanded(expanded: boolean, focusReplace = false): void {
@@ -1095,14 +1503,19 @@ class NexusSearchPanel implements Panel {
       return;
     }
 
-    if (runScopeHandlers(this.view, event, "search-panel")) {
-      event.preventDefault();
-      return;
-    }
-
+    // Handle Enter ourselves (for both fuzzy and literal search) BEFORE
+    // delegating to CodeMirror's search-panel scope handlers. Otherwise the
+    // built-in `findNext` binding consumes the event and the fuzzy branch is
+    // never reached.
     if (event.key === "Enter" && event.target === this.searchField) {
       event.preventDefault();
-      this.submitSearch(() => (event.shiftKey ? findPrevious : findNext)(this.view));
+      this.commit();
+      this.history.record(this.searchField.value);
+      if (this.fuzzyField.checked) {
+        this.goToFuzzyMatch(event.shiftKey ? "prev" : "next");
+      } else {
+        (event.shiftKey ? findPrevious : findNext)(this.view);
+      }
       return;
     }
 
@@ -1110,6 +1523,12 @@ class NexusSearchPanel implements Panel {
       event.preventDefault();
       this.commit();
       replaceNext(this.view);
+      return;
+    }
+
+    if (runScopeHandlers(this.view, event, "search-panel")) {
+      event.preventDefault();
+      return;
     }
   }
 
@@ -1143,6 +1562,10 @@ class NexusSearchPanel implements Panel {
 export function createSearchPlugin(options: SearchPluginOptions = {}): NexusPlugin {
   const history = new SearchHistoryController(options.history);
   const cmExtensions = [
+    // "Select all" (both literal and fuzzy) builds a multi-range selection, so
+    // the plugin must opt into multiple selections independently of the host
+    // editor's multi-cursor setting.
+    EditorState.allowMultipleSelections.of(true),
     search({
       top: options.top ?? true,
       caseSensitive: options.caseSensitive ?? false,
@@ -1150,6 +1573,8 @@ export function createSearchPlugin(options: SearchPluginOptions = {}): NexusPlug
       createPanel: (view) => new NexusSearchPanel(view, options.top ?? true, options.labels, history)
     }),
     keymap.of(searchKeymap),
+    fuzzyQueryField,
+    fuzzySearchHighlightPlugin,
     tableSearchHighlightPlugin
   ];
 

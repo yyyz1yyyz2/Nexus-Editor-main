@@ -3,6 +3,7 @@ import { createEditor } from "@floatboat/nexus-core";
 import { createGfmPreset } from "../../preset-gfm/src/index";
 import {
   createSearchPlugin,
+  findFuzzyMatches,
   findSearchMatches,
   replaceAllMatches
 } from "../src/index";
@@ -55,7 +56,10 @@ function installCssHighlightMock() {
 }
 
 function readHighlightText(highlight: FakeHighlight | undefined): string {
-  return highlight?.ranges.map((range) => range.toString()).join("") ?? "";
+  if (!highlight) {
+    return "";
+  }
+  return highlight.ranges.map((range) => range.toString()).join("");
 }
 
 function readTableHighlightTexts(
@@ -183,12 +187,15 @@ function openSearchPanel(container: HTMLElement): HTMLInputElement {
   return input!;
 }
 
-function setupSearchPanel(options: Parameters<typeof createSearchPlugin>[0] = {}) {
+function setupSearchPanel(
+  options: Parameters<typeof createSearchPlugin>[0] = {},
+  initialValue = "alpha beta gamma alpha"
+) {
   const container = document.createElement("div");
   document.body.append(container);
   const editor = createEditor({
     container,
-    initialValue: "alpha beta gamma alpha",
+    initialValue,
     plugins: [createSearchPlugin(options)]
   });
   const input = openSearchPanel(container);
@@ -202,6 +209,20 @@ function setupSearchPanel(options: Parameters<typeof createSearchPlugin>[0] = {}
       container.remove();
     }
   };
+}
+
+const FUZZY_SEARCH_HIGHLIGHT_PREFIX = "nexus-fuzzy-search-";
+
+function readFuzzyHighlightTexts(
+  registry: Map<string, FakeHighlight>,
+  kind: "match" | "selected"
+): string[] {
+  return Array.from(registry.entries())
+    .filter(
+      ([name]) =>
+        name.startsWith(FUZZY_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith(`-${kind}`)
+    )
+    .map(([, highlight]) => readHighlightText(highlight));
 }
 
 function submitSearch(input: HTMLInputElement, value: string): KeyboardEvent {
@@ -307,7 +328,10 @@ describe("@floatboat/nexus-plugin-search", () => {
     const plugin = createSearchPlugin();
 
     expect(plugin.name).toBe("plugin-search");
-    expect(plugin.cmExtensions).toHaveLength(4);
+    // allowMultipleSelections, search, keymap, fuzzyQueryField,
+    // fuzzySearchHighlightPlugin, tableSearchHighlightPlugin,
+    // highlightSelectionMatches (default on).
+    expect(plugin.cmExtensions).toHaveLength(7);
   });
 
   it("highlights rendered table cell matches through CSS Highlight ranges", () => {
@@ -886,5 +910,163 @@ describe("@floatboat/nexus-plugin-search", () => {
 
     editor.destroy();
     container.remove();
+  });
+
+  describe("fuzzy search", () => {
+    function enableFuzzy(harness: ReturnType<typeof setupSearchPanel>): HTMLInputElement {
+      const fuzzyField = harness.container.querySelector<HTMLInputElement>(
+        '[data-test-id="markdown-search-fuzzy-toggle"]'
+      );
+      expect(fuzzyField).not.toBeNull();
+      fuzzyField!.checked = true;
+      fuzzyField!.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
+      return fuzzyField!;
+    }
+
+    function selectionRange(harness: ReturnType<typeof setupSearchPanel>): [number, number] {
+      const selection = harness.editor.getSelection();
+      return [Math.min(selection.anchor, selection.head), Math.max(selection.anchor, selection.head)];
+    }
+
+    it("renders a Fuzzy checkbox with an accessible name and overridable label", () => {
+      const highlightSupport = installCssHighlightMock();
+      const harness = setupSearchPanel({ labels: { fuzzy: "近似" } } as Parameters<typeof createSearchPlugin>[0]);
+
+      const fuzzyField = harness.container.querySelector<HTMLInputElement>(
+        '[data-test-id="markdown-search-fuzzy-toggle"]'
+      );
+      expect(fuzzyField).not.toBeNull();
+      expect(fuzzyField!.getAttribute("aria-label")).toBe("近似");
+      expect(fuzzyField!.getAttribute("role")).toBe("checkbox");
+
+      highlightSupport.restore();
+      harness.destroy();
+    });
+
+    it("highlights fuzzy hits through CSS ::highlight ranges", () => {
+      const highlightSupport = installCssHighlightMock();
+      const docText = "commandPalette commandPalette";
+      const harness = setupSearchPanel({}, docText);
+
+      enableFuzzy(harness);
+      submitSearch(harness.input, "cplt");
+
+      const matchEntries = Array.from(highlightSupport.registry.entries()).filter(
+        ([name]) => name.startsWith(FUZZY_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith("-match")
+      );
+      const selectedEntries = Array.from(highlightSupport.registry.entries()).filter(
+        ([name]) => name.startsWith(FUZZY_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith("-selected")
+      );
+
+      // "cplt" has two non-overlapping fuzzy matches -> one `match` highlight and
+      // one `selected` highlight, each backed by a single document range.
+      const expected = findFuzzyMatches(docText, "cplt");
+      expect(expected).toHaveLength(2);
+      expect(matchEntries).toHaveLength(1);
+      expect(selectedEntries).toHaveLength(1);
+      expect(matchEntries[0][1].ranges).toHaveLength(1);
+      expect(selectedEntries[0][1].ranges).toHaveLength(1);
+
+      // The selected highlight coincides with the editor's current selection,
+      // whose text is the matched (continuous) span.
+      const selection = harness.editor.getSelection();
+      const selectedText = docText.slice(
+        Math.min(selection.anchor, selection.head),
+        Math.max(selection.anchor, selection.head)
+      );
+      expect(selectedText).toBe("commandPalet");
+
+      highlightSupport.restore();
+      harness.destroy();
+    });
+
+    it("moves the selection to the next/previous fuzzy match and wraps", () => {
+      const harness = setupSearchPanel({}, "al al al");
+
+      const nextButton = harness.container.querySelector<HTMLButtonElement>(
+        '[data-test-id="markdown-search-next"]'
+      );
+      const prevButton = harness.container.querySelector<HTMLButtonElement>(
+        '[data-test-id="markdown-search-prev"]'
+      );
+      expect(nextButton).not.toBeNull();
+      expect(prevButton).not.toBeNull();
+
+      enableFuzzy(harness);
+      submitSearch(harness.input, "al");
+
+      // Fuzzy "al" matches at [0,2], [3,5], [6,8] in document order.
+      expect(selectionRange(harness)).toEqual([0, 2]);
+
+      nextButton!.click();
+      expect(selectionRange(harness)).toEqual([3, 5]);
+
+      nextButton!.click();
+      expect(selectionRange(harness)).toEqual([6, 8]);
+
+      // Wraps back to the first match.
+      nextButton!.click();
+      expect(selectionRange(harness)).toEqual([0, 2]);
+
+      // Previous wraps to the last match.
+      prevButton!.click();
+      expect(selectionRange(harness)).toEqual([6, 8]);
+
+      harness.destroy();
+    });
+
+    it("selects every fuzzy match as a multi-range selection", () => {
+      const harness = setupSearchPanel({}, "al al al");
+
+      enableFuzzy(harness);
+      submitSearch(harness.input, "al");
+
+      harness.container
+        .querySelector<HTMLButtonElement>('[data-test-id="markdown-search-all"]')
+        ?.click();
+
+      const selection = harness.editor.getSelections();
+      // Three non-overlapping "al" matches -> three selection ranges.
+      expect(selection.ranges.length).toBe(3);
+      const spans = selection.ranges.map(
+        (range) => [Math.min(range.anchor, range.head), Math.max(range.anchor, range.head)] as [number, number]
+      );
+      expect(spans).toContainEqual([0, 2]);
+      expect(spans).toContainEqual([3, 5]);
+      expect(spans).toContainEqual([6, 8]);
+
+      harness.destroy();
+    });
+
+    it("bypasses regexp/whole-word when fuzzy is active (mutual exclusion)", () => {
+      const harness = setupSearchPanel({}, "commandPalette");
+
+      const regexpField = harness.container.querySelector<HTMLInputElement>(
+        '[data-test-id="markdown-search-regexp-toggle"]'
+      );
+      regexpField!.checked = true;
+      regexpField!.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
+
+      enableFuzzy(harness);
+      // Mutual exclusion: the regexp toggle is disabled while fuzzy is on.
+      expect(regexpField!.disabled).toBe(true);
+
+      // "cplt" is a fuzzy subsequence but NOT a regexp literal, so this proves
+      // fuzzy semantics win over the regexp toggle.
+      submitSearch(harness.input, "cplt");
+      expect(selectionRange(harness)).toEqual([0, 12]);
+
+      harness.destroy();
+    });
+
+    it("keeps non-fuzzy behaviour unchanged", () => {
+      const harness = setupSearchPanel({}, "alpha beta alpha");
+
+      submitSearch(harness.input, "beta");
+
+      expect(selectionRange(harness)).toEqual([6, 10]);
+
+      harness.destroy();
+    });
   });
 });
