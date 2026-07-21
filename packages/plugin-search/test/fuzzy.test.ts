@@ -71,6 +71,41 @@ describe("fuzzyMatch", () => {
   });
 });
 
+describe("fuzzyMatch bestMatch", () => {
+  it("returns null for an empty query", () => {
+    expect(fuzzyMatch("", "abc", { bestMatch: true })).toBeNull();
+  });
+
+  it("returns null when the query is not a subsequence", () => {
+    expect(fuzzyMatch("zx", "abc", { bestMatch: true })).toBeNull();
+  });
+
+  it("respects case sensitivity", () => {
+    // case-insensitive: 'A'/'B' match 'a'/'-'/'b' in "a-b"
+    expect(fuzzyMatch("AB", "a-b", { bestMatch: true })).not.toBeNull();
+    // case-sensitive: 'A' cannot match 'a'
+    expect(fuzzyMatch("AB", "a-b", { bestMatch: true, caseSensitive: true })).toBeNull();
+  });
+
+  it("picks the highest-scoring alignment rather than the leftmost", () => {
+    // "a c a b": the leftmost 'a' (0) forces a wide gap to 'b' (6), whereas
+    // the later 'a' (4) sits next to 'b' (6) with a boundary bonus — the DP
+    // should prefer the latter.
+    const leftmost = fuzzyMatch("ab", "a c a b");
+    const best = fuzzyMatch("ab", "a c a b", { bestMatch: true });
+    expect(leftmost!.positions).toEqual([0, 6]);
+    expect(best!.positions).toEqual([4, 6]);
+    expect(best!.score).toBeGreaterThan(leftmost!.score);
+  });
+
+  it("agrees with the leftmost match when the leftmost is already optimal", () => {
+    const left = fuzzyMatch("co", "command");
+    const best = fuzzyMatch("co", "command", { bestMatch: true });
+    expect(best!.positions).toEqual(left!.positions);
+    expect(best!.score).toBe(left!.score);
+  });
+});
+
 describe("findFuzzyMatches", () => {
   it("returns an empty array for an empty query", () => {
     expect(findFuzzyMatches("alpha beta", "")).toEqual([]);

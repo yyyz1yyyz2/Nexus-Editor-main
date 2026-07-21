@@ -99,10 +99,35 @@ Scoring uses fixed constants — `BASE_HIT`, `BONUS_CONSECUTIVE`, `BONUS_BOUNDAR
 `BONUS_FIRST_CHAR`, `GAP_PENALTY` — that are exported for reference and for
 ranking multiple candidates (e.g. palette items).
 
+Pass `bestMatch: true` to `fuzzyMatch` to return the **globally highest-scoring**
+alignment instead of the leftmost one. Both `positions` and `score` are
+reproducible; the scoring formula is identical, only the chosen alignment
+differs. This is intended for ranking (e.g. ordering command-palette items by
+`score`) and does **not** change the deterministic document-order behaviour of
+`findFuzzyMatches` (used for navigation), which always uses the leftmost match.
+
+```ts
+import { fuzzyMatch } from "@floatboat/nexus-plugin-search";
+
+// Leftmost, deterministic match (default):
+fuzzyMatch("ab", "a c a b");
+// → { from: 0, to: 7, text: "a c a b", positions: [0, 6], score: 35 }
+
+// Highest-scoring alignment (bestMatch):
+fuzzyMatch("ab", "a c a b", { bestMatch: true });
+// → { from: 4, to: 7, text: "a b", positions: [4, 6], score: 49 }
+```
+
 ```ts
 interface FuzzyOptions {
   /** When false (default), matching is case-insensitive. */
   caseSensitive?: boolean;
+  /**
+   * When true, `fuzzyMatch` returns the globally highest-scoring subsequence
+   * (computed with a small dynamic program) instead of the default leftmost
+   * match. Useful for ranking candidates; does not affect `findFuzzyMatches`.
+   */
+  bestMatch?: boolean;
 }
 
 interface FuzzyMatch {

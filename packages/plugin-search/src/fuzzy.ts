@@ -32,6 +32,19 @@ export interface FuzzyOptions {
    * (case-insensitive) to mirror the rest of the search package.
    */
   caseSensitive?: boolean;
+  /**
+   * When `true`, `fuzzyMatch` returns the globally highest-scoring subsequence
+   * match (computed with a small dynamic program) instead of the default
+   * leftmost, non-backtracking match.
+   *
+   * Use this when ranking candidates (e.g. a command palette): the returned
+   * `score` reflects the best possible alignment. It does NOT change the
+   * deterministic document-order behaviour of `findFuzzyMatches`, which always
+   * uses the leftmost match for stable navigation. Intended for short,
+   * single-string inputs — whole-document scanning should keep `bestMatch`
+   * off.
+   */
+  bestMatch?: boolean;
 }
 
 /** A scored subsequence match inside a single `text`. */
@@ -137,6 +150,105 @@ function matchSubsequence(
 }
 
 /**
+ * Find the globally highest-scoring subsequence match of `normalizedQuery` in
+ * `normalizedText`, where both are ALREADY normalized (lower-cased unless
+ * case-sensitive).
+ *
+ * Unlike `matchSubsequence` (which returns the first / leftmost alignment),
+ * this uses a small dynamic program over `dp[i][j]` = best score for
+ * `query[0..i-1]` ending with `query[i-1]` matched at text index `j`. The
+ * per-position scoring is identical to `scorePositions`, so the reconstructed
+ * `positions` re-scored by `scorePositions` equals the DP optimum.
+ *
+ * `originalText` is the non-normalized string so boundary / camelCase detection
+ * sees real casing. Returns `null` when `query` is not a subsequence of `text`.
+ *
+ * Cost is `O(m · n²)`; this is meant for short, single-string inputs (host
+ * command palettes), not whole-document scanning.
+ */
+function matchBestSubsequence(
+  normalizedQuery: string,
+  normalizedText: string,
+  originalText: string
+): number[] | null {
+  const m = normalizedQuery.length;
+  const n = normalizedText.length;
+  if (m === 0) {
+    return null;
+  }
+
+  const NEGATIVE_INFINITY = Number.NEGATIVE_INFINITY;
+  const dp: number[][] = Array.from({ length: m }, () => new Array<number>(n).fill(NEGATIVE_INFINITY));
+  const back: number[][] = Array.from({ length: m }, () => new Array<number>(n).fill(-1));
+
+  for (let j = 0; j < n; j++) {
+    if (normalizedText[j] !== normalizedQuery[0]) {
+      continue;
+    }
+    let score = BASE_HIT + BONUS_FIRST_CHAR;
+    if (isBoundary(originalText, j)) {
+      score += BONUS_BOUNDARY;
+    }
+    dp[0][j] = score;
+    back[0][j] = -1;
+  }
+
+  for (let i = 1; i < m; i++) {
+    const queryChar = normalizedQuery[i];
+    for (let j = 0; j < n; j++) {
+      if (normalizedText[j] !== queryChar) {
+        continue;
+      }
+      let best = NEGATIVE_INFINITY;
+      let bestK = -1;
+      for (let k = 0; k < j; k++) {
+        const prev = dp[i - 1][k];
+        if (prev === NEGATIVE_INFINITY) {
+          continue;
+        }
+        let score = prev + BASE_HIT;
+        if (j === k + 1) {
+          score += BONUS_CONSECUTIVE;
+        } else {
+          score += (j - k - 1) * GAP_PENALTY;
+        }
+        if (isBoundary(originalText, j)) {
+          score += BONUS_BOUNDARY;
+        }
+        if (score > best) {
+          best = score;
+          bestK = k;
+        }
+      }
+      if (bestK !== -1) {
+        dp[i][j] = best;
+        back[i][j] = bestK;
+      }
+    }
+  }
+
+  let bestEnd = -1;
+  let bestScore = NEGATIVE_INFINITY;
+  for (let j = 0; j < n; j++) {
+    if (dp[m - 1][j] > bestScore) {
+      bestScore = dp[m - 1][j];
+      bestEnd = j;
+    }
+  }
+  if (bestEnd === -1) {
+    return null;
+  }
+
+  const positions = new Array<number>(m);
+  let cursor = bestEnd;
+  for (let i = m - 1; i >= 0; i--) {
+    positions[i] = cursor;
+    cursor = back[i][cursor];
+  }
+  return positions;
+}
+
+/**
  * Score a matched subsequence. `text` is the ORIGINAL (non-normalized) string so
  * that camelCase / boundary detection sees real casing.
  */
@@ -183,7 +295,11 @@ export function fuzzyMatch(
 
   const caseSensitive = opts.caseSensitive ?? false;
   const normalize = (value: string): string => (caseSensitive ? value : value.toLowerCase());
-  const positions = matchSubsequence(normalize(query), normalize(text), 0);
+  const normalizedQuery = normalize(query);
+  const normalizedText = normalize(text);
+  const positions = opts.bestMatch
+    ? matchBestSubsequence(normalizedQuery, normalizedText, text)
+    : matchSubsequence(normalizedQuery, normalizedText, 0);
   if (!positions) {
     return null;
   }

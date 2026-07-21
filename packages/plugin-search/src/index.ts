@@ -535,6 +535,53 @@ const fuzzyQueryField = StateField.define<FuzzyQueryState>({
   }
 });
 
+/**
+ * Memoized fuzzy match results for the active editor.
+ *
+ * Computing `findFuzzyMatches` over the whole document is `O(n · m)` and was
+ * previously re-run on every arrow-key navigation and selection change. We
+ * cache the result keyed by the live `Text` reference, the active query, and
+ * the case-sensitivity flag: as long as the document is unchanged (navigation
+ * and selection changes keep the same `Text` instance) the cached array is
+ * reused. An edit produces a new `Text`, so the key automatically misses and
+ * the next read recomputes — no manual invalidation is needed except clearing
+ * the stale reference on `docChanged` to allow garbage collection.
+ */
+interface FuzzyMatchCache {
+  doc: EditorState["doc"];
+  query: string;
+  caseSensitive: boolean;
+  matches: SearchMatch[];
+}
+
+let fuzzyMatchCache: FuzzyMatchCache | null = null;
+
+/** Read the active fuzzy matches, reusing the memoized result when possible. */
+function getFuzzyMatches(view: EditorView): SearchMatch[] {
+  const fuzzy = view.state.field(fuzzyQueryField);
+  if (!fuzzy.enabled || !fuzzy.query) {
+    return [];
+  }
+  if (
+    fuzzyMatchCache &&
+    fuzzyMatchCache.doc === view.state.doc &&
+    fuzzyMatchCache.query === fuzzy.query &&
+    fuzzyMatchCache.caseSensitive === fuzzy.caseSensitive
+  ) {
+    return fuzzyMatchCache.matches;
+  }
+  const matches = findFuzzyMatches(view.state.doc.toString(), fuzzy.query, {
+    caseSensitive: fuzzy.caseSensitive
+  });
+  fuzzyMatchCache = {
+    doc: view.state.doc,
+    query: fuzzy.query,
+    caseSensitive: fuzzy.caseSensitive,
+    matches
+  };
+  return matches;
+}
+
 interface FuzzySearchHighlightNames {
   match: string;
   selected: string;
@@ -670,8 +717,7 @@ class FuzzySearchHighlighter {
       this.style = createFuzzySearchHighlightStyles(doc, this.names);
     }
 
-    const docText = this.view.state.doc.toString();
-    const matches = findFuzzyMatches(docText, fuzzy.query, { caseSensitive: fuzzy.caseSensitive });
+    const matches = getFuzzyMatches(this.view);
     const selection = this.view.state.selection.main;
     const matchRanges: Range[] = [];
     const selectedRanges: Range[] = [];
@@ -737,6 +783,11 @@ const fuzzySearchHighlightPlugin = ViewPlugin.fromClass(
       );
       const searchPanelChanged =
         searchPanelOpen(update.startState) !== searchPanelOpen(update.state);
+      if (update.docChanged) {
+        // The cached matches key on the old `Text` instance; drop it so the
+        // next read recomputes and the stale document can be collected.
+        fuzzyMatchCache = null;
+      }
       if (update.docChanged || update.viewportChanged) {
         this.highlighter.scheduleSync();
       } else if (update.selectionSet || searchPanelChanged || fuzzyEffect) {
@@ -1421,8 +1472,7 @@ class NexusSearchPanel implements Panel {
     if (!fuzzy.enabled || !fuzzy.query) {
       return;
     }
-    const docText = this.view.state.doc.toString();
-    const matches = findFuzzyMatches(docText, fuzzy.query, { caseSensitive: fuzzy.caseSensitive });
+    const matches = getFuzzyMatches(this.view);
     if (matches.length === 0) {
       return;
     }
@@ -1474,8 +1524,7 @@ class NexusSearchPanel implements Panel {
     if (!fuzzy.enabled || !fuzzy.query) {
       return;
     }
-    const docText = this.view.state.doc.toString();
-    const matches = findFuzzyMatches(docText, fuzzy.query, { caseSensitive: fuzzy.caseSensitive });
+    const matches = getFuzzyMatches(this.view);
     if (matches.length === 0) {
       return;
     }
