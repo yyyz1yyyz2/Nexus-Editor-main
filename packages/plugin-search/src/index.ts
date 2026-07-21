@@ -4,7 +4,6 @@ import {
   findPrevious,
   getSearchQuery,
   highlightSelectionMatches,
-  openSearchPanel,
   replaceAll,
   replaceNext,
   search,
@@ -12,7 +11,7 @@ import {
   searchPanelOpen,
   SearchQuery,
   selectMatches,
-  setSearchQuery
+  setSearchQuery,
 } from "@codemirror/search";
 import { EditorState, EditorSelection, StateEffect, StateField } from "@codemirror/state";
 import {
@@ -21,7 +20,7 @@ import {
   runScopeHandlers,
   ViewPlugin,
   type Panel,
-  type ViewUpdate
+  type ViewUpdate,
 } from "@codemirror/view";
 
 import type { NexusPlugin } from "@floatboat/nexus-core";
@@ -37,7 +36,7 @@ export {
   GAP_PENALTY,
   findFuzzyMatches,
   fuzzyMatch,
-  replaceAllFuzzyMatches
+  replaceAllFuzzyMatches,
 } from "./fuzzy";
 export type { FuzzyMatch, FuzzyOptions } from "./fuzzy";
 
@@ -118,7 +117,7 @@ const DEFAULT_LABELS: SearchPluginLabels = {
   fuzzy: "Fuzzy",
   replaceNext: "Replace",
   replaceAll: "Replace all",
-  close: "Close"
+  close: "Close",
 };
 
 const DEFAULT_SEARCH_HISTORY_KEY = "nexus.search.history";
@@ -167,12 +166,10 @@ interface RenderedSourceSegment {
   sourceTo: number;
 }
 
-function getCssHighlightSupport(doc: Document):
-  | {
-      registry: CssHighlightRegistry;
-      Highlight: HighlightConstructor;
-    }
-  | null {
+function getCssHighlightSupport(doc: Document): {
+  registry: CssHighlightRegistry;
+  Highlight: HighlightConstructor;
+} | null {
   const win = doc.defaultView as
     | (Window & {
         CSS?: { highlights?: CssHighlightRegistry };
@@ -197,13 +194,13 @@ function createTableSearchHighlightNames(): TableSearchHighlightNames {
   return {
     match: `${TABLE_SEARCH_HIGHLIGHT_PREFIX}-${id}-match`,
     selected: `${TABLE_SEARCH_HIGHLIGHT_PREFIX}-${id}-selected`,
-    styleId: `${TABLE_SEARCH_HIGHLIGHT_PREFIX}-${id}-style`
+    styleId: `${TABLE_SEARCH_HIGHLIGHT_PREFIX}-${id}-style`,
   };
 }
 
 function createTableSearchHighlightStyles(
   doc: Document,
-  names: TableSearchHighlightNames
+  names: TableSearchHighlightNames,
 ): HTMLStyleElement {
   const style = doc.createElement("style");
   style.id = names.styleId;
@@ -287,7 +284,7 @@ function readRenderedSourceSegments(cell: HTMLElement): RenderedSourceSegment[] 
 function mapSourceRangeToRendered(
   segments: RenderedSourceSegment[],
   sourceFrom: number,
-  sourceTo: number
+  sourceTo: number,
 ): { from: number; to: number } | null {
   if (sourceTo <= sourceFrom) return null;
   let sourceCursor = sourceFrom;
@@ -335,7 +332,7 @@ function readTableSearchCell(view: EditorView, cell: HTMLElement): TableSearchCe
 
 function findRenderedTableSearchMatches(
   view: EditorView,
-  query: SearchQuery
+  query: SearchQuery,
 ): RenderedTableSearchMatch[] {
   const cells = Array.from(view.dom.querySelectorAll<HTMLElement>(TABLE_SEARCH_CELL_SELECTOR))
     .filter((cell) => !cell.isContentEditable)
@@ -355,7 +352,11 @@ function findRenderedTableSearchMatches(
     if (cellIndex >= cells.length) break;
 
     let cell: TableSearchCell | null = null;
-    for (let index = cellIndex; index < cells.length && cells[index].sourceFrom < absoluteTo; index++) {
+    for (
+      let index = cellIndex;
+      index < cells.length && cells[index].sourceFrom < absoluteTo;
+      index++
+    ) {
       const candidate = cells[index];
       if (absoluteFrom >= candidate.sourceFrom && absoluteTo <= candidate.sourceTo) {
         cell = candidate;
@@ -367,7 +368,7 @@ function findRenderedTableSearchMatches(
     const mapped = mapSourceRangeToRendered(
       cell.segments,
       absoluteFrom - cell.sourceFrom,
-      absoluteTo - cell.sourceFrom
+      absoluteTo - cell.sourceFrom,
     );
     if (!mapped || mapped.to > cell.rendered.length) continue;
     const sourceText = view.state.sliceDoc(absoluteFrom, absoluteTo);
@@ -379,7 +380,7 @@ function findRenderedTableSearchMatches(
       to: mapped.to,
       text: cell.rendered.slice(mapped.from, mapped.to),
       sourceFrom: absoluteFrom,
-      sourceTo: absoluteTo
+      sourceTo: absoluteTo,
     });
   }
 
@@ -388,10 +389,10 @@ function findRenderedTableSearchMatches(
 
 function isSelectedSearchMatch(
   match: RenderedSearchMatch,
-  selections: readonly { from: number; to: number }[]
+  selections: readonly { from: number; to: number }[],
 ): boolean {
   return selections.some(
-    (selection) => match.sourceFrom === selection.from && match.sourceTo === selection.to
+    (selection) => match.sourceFrom === selection.from && match.sourceTo === selection.to,
   );
 }
 
@@ -493,9 +494,10 @@ const tableSearchHighlightPlugin = ViewPlugin.fromClass(
 
     update(update: ViewUpdate): void {
       const searchQueryChanged = update.transactions.some((transaction) =>
-        transaction.effects.some((effect) => effect.is(setSearchQuery))
+        transaction.effects.some((effect) => effect.is(setSearchQuery)),
       );
-      const searchPanelChanged = searchPanelOpen(update.startState) !== searchPanelOpen(update.state);
+      const searchPanelChanged =
+        searchPanelOpen(update.startState) !== searchPanelOpen(update.state);
       if (update.docChanged || update.viewportChanged) {
         this.highlighter.scheduleSync();
       } else if (update.selectionSet || searchQueryChanged || searchPanelChanged) {
@@ -506,7 +508,7 @@ const tableSearchHighlightPlugin = ViewPlugin.fromClass(
     destroy(): void {
       this.highlighter.destroy();
     }
-  }
+  },
 );
 
 const FUZZY_SEARCH_HIGHLIGHT_PREFIX = "nexus-fuzzy-search";
@@ -532,7 +534,7 @@ const fuzzyQueryField = StateField.define<FuzzyQueryState>({
       }
     }
     return value;
-  }
+  },
 });
 
 /**
@@ -571,13 +573,13 @@ function getFuzzyMatches(view: EditorView): SearchMatch[] {
     return fuzzyMatchCache.matches;
   }
   const matches = findFuzzyMatches(view.state.doc.toString(), fuzzy.query, {
-    caseSensitive: fuzzy.caseSensitive
+    caseSensitive: fuzzy.caseSensitive,
   });
   fuzzyMatchCache = {
     doc: view.state.doc,
     query: fuzzy.query,
     caseSensitive: fuzzy.caseSensitive,
-    matches
+    matches,
   };
   return matches;
 }
@@ -593,13 +595,13 @@ function createFuzzySearchHighlightNames(): FuzzySearchHighlightNames {
   return {
     match: `${FUZZY_SEARCH_HIGHLIGHT_PREFIX}-${id}-match`,
     selected: `${FUZZY_SEARCH_HIGHLIGHT_PREFIX}-${id}-selected`,
-    styleId: `${FUZZY_SEARCH_HIGHLIGHT_PREFIX}-${id}-style`
+    styleId: `${FUZZY_SEARCH_HIGHLIGHT_PREFIX}-${id}-style`,
   };
 }
 
 function createFuzzySearchHighlightStyles(
   doc: Document,
-  names: FuzzySearchHighlightNames
+  names: FuzzySearchHighlightNames,
 ): HTMLStyleElement {
   const style = doc.createElement("style");
   style.id = names.styleId;
@@ -779,7 +781,7 @@ const fuzzySearchHighlightPlugin = ViewPlugin.fromClass(
 
     update(update: ViewUpdate): void {
       const fuzzyEffect = update.transactions.some((transaction) =>
-        transaction.effects.some((effect) => effect.is(setFuzzyQuery))
+        transaction.effects.some((effect) => effect.is(setFuzzyQuery)),
       );
       const searchPanelChanged =
         searchPanelOpen(update.startState) !== searchPanelOpen(update.state);
@@ -798,7 +800,7 @@ const fuzzySearchHighlightPlugin = ViewPlugin.fromClass(
     destroy(): void {
       this.highlighter.destroy();
     }
-  }
+  },
 );
 
 function resolveMaxEntries(maxEntries: number | undefined): number {
@@ -854,7 +856,7 @@ class SearchHistoryController {
     this.ensureLoaded();
     this.entries = [normalized, ...this.entries.filter((entry) => entry !== normalized)].slice(
       0,
-      this.maxEntries
+      this.maxEntries,
     );
     this.resetCursor();
     this.save();
@@ -956,7 +958,7 @@ function buildSearchPattern(query: string, options: SearchOptions = {}): RegExp 
 export function findSearchMatches(
   doc: string,
   query: string,
-  options: SearchOptions = {}
+  options: SearchOptions = {},
 ): SearchMatch[] {
   if (!query) {
     return [];
@@ -979,7 +981,7 @@ export function findSearchMatches(
     matches.push({
       from,
       to: from + text.length,
-      text
+      text,
     });
   }
 
@@ -990,7 +992,7 @@ export function replaceAllMatches(
   doc: string,
   query: string,
   replacement: string,
-  options: SearchOptions = {}
+  options: SearchOptions = {},
 ): string {
   if (!query) {
     return doc;
@@ -998,7 +1000,7 @@ export function replaceAllMatches(
 
   if (options.fuzzy && !options.regexp) {
     return replaceAllFuzzyMatches(doc, query, replacement, {
-      caseSensitive: options.caseSensitive
+      caseSensitive: options.caseSensitive,
     });
   }
 
@@ -1013,7 +1015,7 @@ function resolveLabel(
   view: EditorView,
   labels: Partial<SearchPluginLabels> | undefined,
   key: keyof SearchPluginLabels,
-  fallback: string
+  fallback: string,
 ): string {
   const candidate = labels?.[key]?.trim();
   if (candidate) return candidate;
@@ -1022,7 +1024,10 @@ function resolveLabel(
   return phrase || fallback;
 }
 
-function resolveLabels(view: EditorView, labels: Partial<SearchPluginLabels> | undefined): SearchPluginLabels {
+function resolveLabels(
+  view: EditorView,
+  labels: Partial<SearchPluginLabels> | undefined,
+): SearchPluginLabels {
   return {
     find: resolveLabel(view, labels, "find", DEFAULT_LABELS.find),
     replace: resolveLabel(view, labels, "replace", DEFAULT_LABELS.replace),
@@ -1037,7 +1042,7 @@ function resolveLabels(view: EditorView, labels: Partial<SearchPluginLabels> | u
     fuzzy: resolveLabel(view, labels, "fuzzy", DEFAULT_LABELS.fuzzy),
     replaceNext: resolveLabel(view, labels, "replaceNext", DEFAULT_LABELS.replaceNext),
     replaceAll: resolveLabel(view, labels, "replaceAll", DEFAULT_LABELS.replaceAll),
-    close: resolveLabel(view, labels, "close", DEFAULT_LABELS.close)
+    close: resolveLabel(view, labels, "close", DEFAULT_LABELS.close),
   };
 }
 
@@ -1045,7 +1050,7 @@ function createButton(
   testId: string,
   name: string,
   label: string,
-  onClick: () => void
+  onClick: () => void,
 ): HTMLButtonElement {
   const button = document.createElement("button");
   button.className = "cm-button";
@@ -1162,7 +1167,7 @@ function createIconButtonElements(
   name: string,
   label: string,
   icon: SearchIconName,
-  onClick: () => void
+  onClick: () => void,
 ): IconButtonElements {
   const wrapper = document.createElement("span");
   wrapper.className = "nexus-search-tooltip-wrap";
@@ -1186,7 +1191,7 @@ function createIconButton(
   name: string,
   label: string,
   icon: SearchIconName,
-  onClick: () => void
+  onClick: () => void,
 ): HTMLSpanElement {
   const { wrapper } = createIconButtonElements(testId, name, label, icon, onClick);
   return wrapper;
@@ -1225,7 +1230,7 @@ class NexusSearchPanel implements Panel {
     private readonly view: EditorView,
     readonly top: boolean,
     labels: Partial<SearchPluginLabels> | undefined,
-    history: SearchHistoryController
+    history: SearchHistoryController,
   ) {
     this.query = getSearchQuery(view.state);
     const resolvedLabels = resolveLabels(view, labels);
@@ -1237,23 +1242,35 @@ class NexusSearchPanel implements Panel {
       "search",
       resolvedLabels.find,
       this.query.search,
-      true
+      true,
     );
     this.replaceField = this.createTextField(
       "markdown-search-replace-input",
       "replace",
       resolvedLabels.replace,
       this.query.replace,
-      false
+      false,
     );
-    this.caseField = this.createCheckbox("markdown-search-case-toggle", "case", this.query.caseSensitive);
-    this.regexpField = this.createCheckbox("markdown-search-regexp-toggle", "re", this.query.regexp);
-    this.wholeWordField = this.createCheckbox("markdown-search-word-toggle", "word", this.query.wholeWord);
+    this.caseField = this.createCheckbox(
+      "markdown-search-case-toggle",
+      "case",
+      this.query.caseSensitive,
+    );
+    this.regexpField = this.createCheckbox(
+      "markdown-search-regexp-toggle",
+      "re",
+      this.query.regexp,
+    );
+    this.wholeWordField = this.createCheckbox(
+      "markdown-search-word-toggle",
+      "word",
+      this.query.wholeWord,
+    );
     this.fuzzyField = this.createCheckbox(
       "markdown-search-fuzzy-toggle",
       "fuzzy",
       false,
-      resolvedLabels.fuzzy
+      resolvedLabels.fuzzy,
     );
 
     this.dom = document.createElement("div");
@@ -1269,21 +1286,21 @@ class NexusSearchPanel implements Panel {
         "toggleReplace",
         resolvedLabels.showReplace,
         "toggleReplace",
-        () => this.setReplaceExpanded(!this.replaceExpanded, true)
+        () => this.setReplaceExpanded(!this.replaceExpanded, true),
       );
     }
     const navigationGroup = document.createElement("div");
     navigationGroup.className = "nexus-search-button-group";
     navigationGroup.append(
       createIconButton("markdown-search-prev", "prev", resolvedLabels.previous, "previous", () =>
-        this.handleNavigation("prev")
+        this.handleNavigation("prev"),
       ),
       createIconButton("markdown-search-next", "next", resolvedLabels.next, "next", () =>
-        this.handleNavigation("next")
+        this.handleNavigation("next"),
       ),
       createIconButton("markdown-search-all", "select", resolvedLabels.all, "all", () =>
-        this.handleSelectAll()
-      )
+        this.handleSelectAll(),
+      ),
     );
 
     const searchRowChildren: HTMLElement[] = [
@@ -1292,7 +1309,7 @@ class NexusSearchPanel implements Panel {
       createLabel(this.regexpField, resolvedLabels.regexp),
       createLabel(this.wholeWordField, resolvedLabels.byWord),
       createLabel(this.fuzzyField, resolvedLabels.fuzzy),
-      navigationGroup
+      navigationGroup,
     ];
     if (this.replaceToggle) {
       searchRowChildren.unshift(this.replaceToggle.wrapper);
@@ -1309,22 +1326,28 @@ class NexusSearchPanel implements Panel {
       this.replaceToggle?.button.setAttribute("aria-expanded", "false");
       replaceRow.append(
         this.replaceField,
-        createIconButton("markdown-search-replace", "replace", resolvedLabels.replaceNext, "replace", () =>
-          replaceNext(view)
+        createIconButton(
+          "markdown-search-replace",
+          "replace",
+          resolvedLabels.replaceNext,
+          "replace",
+          () => replaceNext(view),
         ),
         createIconButton(
           "markdown-search-replace-all",
           "replaceAll",
           resolvedLabels.replaceAll,
           "replaceAll",
-          () => replaceAll(view)
-        )
+          () => replaceAll(view),
+        ),
       );
       this.setReplaceExpanded(false);
       this.dom.append(replaceRow);
     }
 
-    const closeButton = createButton("markdown-search-close", "close", "×", () => closeSearchPanel(view));
+    const closeButton = createButton("markdown-search-close", "close", "×", () =>
+      closeSearchPanel(view),
+    );
     closeButton.setAttribute("aria-label", resolvedLabels.close);
     closeButton.title = resolvedLabels.close;
     this.dom.append(closeButton);
@@ -1349,7 +1372,7 @@ class NexusSearchPanel implements Panel {
     name: string,
     placeholder: string,
     value: string,
-    mainField: boolean
+    mainField: boolean,
   ): HTMLInputElement {
     const input = document.createElement("input");
     input.className = "cm-textfield";
@@ -1378,7 +1401,7 @@ class NexusSearchPanel implements Panel {
     testId: string,
     name: string,
     checked: boolean,
-    label?: string
+    label?: string,
   ): HTMLInputElement {
     const input = document.createElement("input");
     input.dataset.testId = testId;
@@ -1407,12 +1430,12 @@ class NexusSearchPanel implements Panel {
           setFuzzyQuery.of({
             enabled: true,
             query: this.searchField.value,
-            caseSensitive: this.caseField.checked
+            caseSensitive: this.caseField.checked,
           }),
           // Clear the literal CM6 query so it does not highlight/navigate while
           // fuzzy matching is active (mutual exclusion; design Decision C).
-          setSearchQuery.of(new SearchQuery({ search: "" }))
-        ]
+          setSearchQuery.of(new SearchQuery({ search: "" })),
+        ],
       });
       return;
     }
@@ -1422,7 +1445,7 @@ class NexusSearchPanel implements Panel {
       caseSensitive: this.caseField.checked,
       regexp: this.regexpField.checked,
       wholeWord: this.wholeWordField.checked,
-      replace: this.replaceField.value
+      replace: this.replaceField.value,
     });
 
     if (!query.eq(this.query)) {
@@ -1479,7 +1502,7 @@ class NexusSearchPanel implements Panel {
 
     const selection = this.view.state.selection.main;
     const currentIndex = matches.findIndex(
-      (match) => match.from === selection.from && match.to === selection.to
+      (match) => match.from === selection.from && match.to === selection.to,
     );
 
     let targetIndex: number;
@@ -1514,7 +1537,7 @@ class NexusSearchPanel implements Panel {
     const range = EditorSelection.range(target.from, target.to);
     this.view.dispatch({
       selection: range,
-      effects: EditorView.scrollIntoView(range, { y: "center" })
+      effects: EditorView.scrollIntoView(range, { y: "center" }),
     });
   }
 
@@ -1539,7 +1562,10 @@ class NexusSearchPanel implements Panel {
     this.replaceRow.hidden = !expanded;
     this.replaceRow.setAttribute("aria-hidden", String(!expanded));
     this.replaceToggle.button.setAttribute("aria-expanded", String(expanded));
-    setIconButtonLabel(this.replaceToggle, expanded ? this.labels.hideReplace : this.labels.showReplace);
+    setIconButtonLabel(
+      this.replaceToggle,
+      expanded ? this.labels.hideReplace : this.labels.showReplace,
+    );
 
     if (expanded && focusReplace) {
       this.replaceField.focus();
@@ -1582,13 +1608,16 @@ class NexusSearchPanel implements Panel {
   }
 
   private handleHistoryKeyDown(event: KeyboardEvent): boolean {
-    if (event.target !== this.searchField || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) {
+    if (
+      event.target !== this.searchField ||
+      (event.key !== "ArrowUp" && event.key !== "ArrowDown")
+    ) {
       return false;
     }
 
     const recalled = this.history.recall(
       event.key === "ArrowUp" ? "previous" : "next",
-      this.searchField.value
+      this.searchField.value,
     );
     if (recalled === null) return false;
 
@@ -1619,12 +1648,13 @@ export function createSearchPlugin(options: SearchPluginOptions = {}): NexusPlug
       top: options.top ?? true,
       caseSensitive: options.caseSensitive ?? false,
       literal: true,
-      createPanel: (view) => new NexusSearchPanel(view, options.top ?? true, options.labels, history)
+      createPanel: (view) =>
+        new NexusSearchPanel(view, options.top ?? true, options.labels, history),
     }),
     keymap.of(searchKeymap),
     fuzzyQueryField,
     fuzzySearchHighlightPlugin,
-    tableSearchHighlightPlugin
+    tableSearchHighlightPlugin,
   ];
 
   if (options.highlightSelectionMatches ?? true) {
@@ -1633,6 +1663,6 @@ export function createSearchPlugin(options: SearchPluginOptions = {}): NexusPlug
 
   return {
     name: "plugin-search",
-    cmExtensions
+    cmExtensions,
   };
 }

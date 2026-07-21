@@ -7,7 +7,7 @@ import {
   findFuzzyMatches,
   fuzzyMatch,
   GAP_PENALTY,
-  replaceAllFuzzyMatches
+  replaceAllFuzzyMatches,
 } from "../src/fuzzy";
 
 describe("fuzzyMatch", () => {
@@ -46,12 +46,8 @@ describe("fuzzyMatch", () => {
     const consecutive = fuzzyMatch("co", "command");
     const scattered = fuzzyMatch("cm", "command");
     // "co": c0,o1 consecutive -> BONUS_CONSECUTIVE; "cm": c0,m2 gap
-    expect(consecutive!.score).toBe(
-      BASE_HIT + BONUS_FIRST_CHAR + BASE_HIT + BONUS_CONSECUTIVE
-    );
-    expect(scattered!.score).toBe(
-      BASE_HIT + BONUS_FIRST_CHAR + BASE_HIT + 1 * GAP_PENALTY
-    );
+    expect(consecutive!.score).toBe(BASE_HIT + BONUS_FIRST_CHAR + BASE_HIT + BONUS_CONSECUTIVE);
+    expect(scattered!.score).toBe(BASE_HIT + BONUS_FIRST_CHAR + BASE_HIT + 1 * GAP_PENALTY);
     expect(consecutive!.score).toBeGreaterThan(scattered!.score);
   });
 
@@ -119,7 +115,7 @@ describe("findFuzzyMatches", () => {
     const matches = findFuzzyMatches("ab cd ab", "ab");
     expect(matches).toEqual([
       { from: 0, to: 2, text: "ab" },
-      { from: 6, to: 8, text: "ab" }
+      { from: 6, to: 8, text: "ab" },
     ]);
   });
 
@@ -127,7 +123,7 @@ describe("findFuzzyMatches", () => {
     const matches = findFuzzyMatches("aaaa", "aa");
     expect(matches).toEqual([
       { from: 0, to: 2, text: "aa" },
-      { from: 2, to: 4, text: "aa" }
+      { from: 2, to: 4, text: "aa" },
     ]);
   });
 
@@ -136,11 +132,11 @@ describe("findFuzzyMatches", () => {
     expect(findFuzzyMatches("Alpha alpha", "a", { caseSensitive: true })).toEqual([
       { from: 4, to: 5, text: "a" },
       { from: 6, to: 7, text: "a" },
-      { from: 10, to: 11, text: "a" }
+      { from: 10, to: 11, text: "a" },
     ]);
     // uppercase query matches only the leading 'A' (position 0)
     expect(findFuzzyMatches("Alpha alpha", "A", { caseSensitive: true })).toEqual([
-      { from: 0, to: 1, text: "A" }
+      { from: 0, to: 1, text: "A" },
     ]);
   });
 });

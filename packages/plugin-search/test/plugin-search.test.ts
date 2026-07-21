@@ -5,7 +5,7 @@ import {
   createSearchPlugin,
   findFuzzyMatches,
   findSearchMatches,
-  replaceAllMatches
+  replaceAllMatches,
 } from "../src/index";
 
 const HISTORY_KEY = "nexus:test-search-history";
@@ -32,12 +32,12 @@ function installCssHighlightMock() {
     configurable: true,
     value: {
       ...(previousCss ?? {}),
-      highlights: registry
-    }
+      highlights: registry,
+    },
   });
   Object.defineProperty(win, "Highlight", {
     configurable: true,
-    value: FakeHighlight
+    value: FakeHighlight,
   });
 
   return {
@@ -45,13 +45,13 @@ function installCssHighlightMock() {
     restore() {
       Object.defineProperty(win, "CSS", {
         configurable: true,
-        value: previousCss
+        value: previousCss,
       });
       Object.defineProperty(win, "Highlight", {
         configurable: true,
-        value: previousHighlight
+        value: previousHighlight,
       });
-    }
+    },
   };
 }
 
@@ -64,13 +64,10 @@ function readHighlightText(highlight: FakeHighlight | undefined): string {
 
 function readTableHighlightTexts(
   registry: Map<string, FakeHighlight>,
-  kind: "match" | "selected"
+  kind: "match" | "selected",
 ): string[] {
   return Array.from(registry.entries())
-    .filter(
-      ([name]) =>
-        name.startsWith(TABLE_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith(`-${kind}`)
-    )
+    .filter(([name]) => name.startsWith(TABLE_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith(`-${kind}`))
     .map(([, highlight]) => readHighlightText(highlight));
 }
 
@@ -84,7 +81,7 @@ function createEmptyRect(): DOMRect {
     width: 0,
     x: 0,
     y: 0,
-    toJSON: () => ({})
+    toJSON: () => ({}),
   };
 }
 
@@ -96,21 +93,21 @@ function createRectList(): DOMRectList {
     item: (index: number) => (index === 0 ? rect : null),
     [Symbol.iterator]: function* () {
       yield rect;
-    }
+    },
   } as DOMRectList;
 }
 
 if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
   Object.defineProperty(Range.prototype, "getClientRects", {
     configurable: true,
-    value: () => createRectList()
+    value: () => createRectList(),
   });
 }
 
 if (typeof Range !== "undefined" && !Range.prototype.getBoundingClientRect) {
   Object.defineProperty(Range.prototype, "getBoundingClientRect", {
     configurable: true,
-    value: () => createEmptyRect()
+    value: () => createEmptyRect(),
   });
 }
 
@@ -138,7 +135,7 @@ function createMemoryHistoryStorage(initialRaw?: string): MemoryHistoryStorage {
     },
     readRaw() {
       return values.get(HISTORY_KEY) ?? null;
-    }
+    },
   };
 }
 
@@ -146,14 +143,14 @@ function historyOptions(
   options: {
     storage?: Pick<MemoryHistoryStorage, "getItem" | "setItem">;
     maxEntries?: number;
-  } = {}
+  } = {},
 ): Parameters<typeof createSearchPlugin>[0] {
   return {
     history: {
       storage: options.storage,
       storageKey: HISTORY_KEY,
-      maxEntries: options.maxEntries
-    }
+      maxEntries: options.maxEntries,
+    },
   } as Parameters<typeof createSearchPlugin>[0];
 }
 
@@ -167,8 +164,8 @@ function openSearchPanel(container: HTMLElement): HTMLInputElement {
       code: "KeyF",
       metaKey: true,
       bubbles: true,
-      cancelable: true
-    })
+      cancelable: true,
+    }),
   );
   if (!container.querySelector('[data-test-id="markdown-search-bar"]')) {
     content?.dispatchEvent(
@@ -177,8 +174,8 @@ function openSearchPanel(container: HTMLElement): HTMLInputElement {
         code: "KeyF",
         ctrlKey: true,
         bubbles: true,
-        cancelable: true
-      })
+        cancelable: true,
+      }),
     );
   }
 
@@ -189,14 +186,14 @@ function openSearchPanel(container: HTMLElement): HTMLInputElement {
 
 function setupSearchPanel(
   options: Parameters<typeof createSearchPlugin>[0] = {},
-  initialValue = "alpha beta gamma alpha"
+  initialValue = "alpha beta gamma alpha",
 ) {
   const container = document.createElement("div");
   document.body.append(container);
   const editor = createEditor({
     container,
     initialValue,
-    plugins: [createSearchPlugin(options)]
+    plugins: [createSearchPlugin(options)],
   });
   const input = openSearchPanel(container);
 
@@ -207,23 +204,11 @@ function setupSearchPanel(
     destroy() {
       editor.destroy();
       container.remove();
-    }
+    },
   };
 }
 
 const FUZZY_SEARCH_HIGHLIGHT_PREFIX = "nexus-fuzzy-search-";
-
-function readFuzzyHighlightTexts(
-  registry: Map<string, FakeHighlight>,
-  kind: "match" | "selected"
-): string[] {
-  return Array.from(registry.entries())
-    .filter(
-      ([name]) =>
-        name.startsWith(FUZZY_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith(`-${kind}`)
-    )
-    .map(([, highlight]) => readHighlightText(highlight));
-}
 
 function submitSearch(input: HTMLInputElement, value: string): KeyboardEvent {
   input.value = value;
@@ -232,7 +217,7 @@ function submitSearch(input: HTMLInputElement, value: string): KeyboardEvent {
     key: "Enter",
     code: "Enter",
     bubbles: true,
-    cancelable: true
+    cancelable: true,
   });
   input.dispatchEvent(event);
   return event;
@@ -243,7 +228,7 @@ function pressInputArrow(input: HTMLInputElement, key: "ArrowUp" | "ArrowDown"):
     key,
     code: key,
     bubbles: true,
-    cancelable: true
+    cancelable: true,
   });
   input.dispatchEvent(event);
   return event;
@@ -254,26 +239,26 @@ describe("@floatboat/nexus-plugin-search", () => {
     expect(findSearchMatches("Hello hello HELLO", "hello")).toEqual([
       { from: 0, to: 5, text: "Hello" },
       { from: 6, to: 11, text: "hello" },
-      { from: 12, to: 17, text: "HELLO" }
+      { from: 12, to: 17, text: "HELLO" },
     ]);
   });
 
   it("supports case-sensitive search", () => {
     expect(findSearchMatches("Hello hello HELLO", "hello", { caseSensitive: true })).toEqual([
-      { from: 6, to: 11, text: "hello" }
+      { from: 6, to: 11, text: "hello" },
     ]);
   });
 
   it("supports whole-word matching", () => {
     expect(findSearchMatches("cat cats catalog", "cat", { wholeWord: true })).toEqual([
-      { from: 0, to: 3, text: "cat" }
+      { from: 0, to: 3, text: "cat" },
     ]);
   });
 
   it("supports case-sensitive whole-word matching", () => {
-    expect(findSearchMatches("cat Cat CAT", "Cat", { wholeWord: true, caseSensitive: true })).toEqual([
-      { from: 4, to: 7, text: "Cat" }
-    ]);
+    expect(
+      findSearchMatches("cat Cat CAT", "Cat", { wholeWord: true, caseSensitive: true }),
+    ).toEqual([{ from: 4, to: 7, text: "Cat" }]);
   });
 
   it("replaces all matches in a document", () => {
@@ -281,29 +266,31 @@ describe("@floatboat/nexus-plugin-search", () => {
   });
 
   it("replaces only whole-word matches", () => {
-    expect(replaceAllMatches("cat catalog cat concatenate", "cat", "dog", { wholeWord: true })).toBe(
-      "dog catalog dog concatenate"
-    );
+    expect(
+      replaceAllMatches("cat catalog cat concatenate", "cat", "dog", { wholeWord: true }),
+    ).toBe("dog catalog dog concatenate");
   });
 
   it("supports regex search", () => {
     expect(findSearchMatches("foo123 bar456 baz", "\\d+", { regexp: true })).toEqual([
       { from: 3, to: 6, text: "123" },
-      { from: 10, to: 13, text: "456" }
+      { from: 10, to: 13, text: "456" },
     ]);
   });
 
   it("supports regex search with groups", () => {
-    expect(findSearchMatches("2024-01-15 and 2024-12-31", "\\d{4}-\\d{2}-\\d{2}", { regexp: true })).toEqual([
+    expect(
+      findSearchMatches("2024-01-15 and 2024-12-31", "\\d{4}-\\d{2}-\\d{2}", { regexp: true }),
+    ).toEqual([
       { from: 0, to: 10, text: "2024-01-15" },
-      { from: 15, to: 25, text: "2024-12-31" }
+      { from: 15, to: 25, text: "2024-12-31" },
     ]);
   });
 
   it("supports case-sensitive regex search", () => {
-    expect(findSearchMatches("Hello hello HELLO", "h.llo", { regexp: true, caseSensitive: true })).toEqual([
-      { from: 6, to: 11, text: "hello" }
-    ]);
+    expect(
+      findSearchMatches("Hello hello HELLO", "h.llo", { regexp: true, caseSensitive: true }),
+    ).toEqual([{ from: 6, to: 11, text: "hello" }]);
   });
 
   it("returns empty results for invalid regex", () => {
@@ -311,7 +298,9 @@ describe("@floatboat/nexus-plugin-search", () => {
   });
 
   it("replaces with regex capture groups", () => {
-    expect(replaceAllMatches("foo bar baz", "(\\w+)", "[$1]", { regexp: true })).toBe("[foo] [bar] [baz]");
+    expect(replaceAllMatches("foo bar baz", "(\\w+)", "[$1]", { regexp: true })).toBe(
+      "[foo] [bar] [baz]",
+    );
   });
 
   it("returns original doc for invalid regex in replace", () => {
@@ -319,9 +308,9 @@ describe("@floatboat/nexus-plugin-search", () => {
   });
 
   it("supports regex with whole-word combined", () => {
-    expect(findSearchMatches("cat cats concatenate", "cat|dog", { regexp: true, wholeWord: true })).toEqual([
-      { from: 0, to: 3, text: "cat" }
-    ]);
+    expect(
+      findSearchMatches("cat cats concatenate", "cat|dog", { regexp: true, wholeWord: true }),
+    ).toEqual([{ from: 0, to: 3, text: "cat" }]);
   });
 
   it("creates a search plugin descriptor", () => {
@@ -344,10 +333,10 @@ describe("@floatboat/nexus-plugin-search", () => {
         "| Name | Status |",
         "| --- | --- |",
         "| SearchNeedle070 | Todo |",
-        "| Other | Done |"
+        "| Other | Done |",
       ].join("\n"),
       livePreview: true,
-      plugins: [createGfmPreset(), createSearchPlugin()]
+      plugins: [createGfmPreset(), createSearchPlugin()],
     });
 
     try {
@@ -356,10 +345,12 @@ describe("@floatboat/nexus-plugin-search", () => {
       submitSearch(input, "SearchNeedle070");
 
       expect(readTableHighlightTexts(highlightSupport.registry, "selected")).toEqual([
-        "SearchNeedle070"
+        "SearchNeedle070",
       ]);
       expect(readTableHighlightTexts(highlightSupport.registry, "match")).toEqual([]);
-      expect(container.querySelector(".nexus-table-wrapper")?.textContent).toContain("SearchNeedle070");
+      expect(container.querySelector(".nexus-table-wrapper")?.textContent).toContain(
+        "SearchNeedle070",
+      );
     } finally {
       editor.destroy();
       container.remove();
@@ -376,10 +367,10 @@ describe("@floatboat/nexus-plugin-search", () => {
       initialValue: [
         "| Strong | Split | Link | Hidden URL | Repeated label | Double code |",
         "| --- | --- | --- | --- | --- | --- |",
-        "| **RichNeedle** | **ab**cd | [Label](https://x) | [Shown](https://x.test/HiddenNeedle) | [RepeatedLabel](https://x.test/RepeatedLabel) | ``CodeNeedle`` |"
+        "| **RichNeedle** | **ab**cd | [Label](https://x) | [Shown](https://x.test/HiddenNeedle) | [RepeatedLabel](https://x.test/RepeatedLabel) | ``CodeNeedle`` |",
       ].join("\n"),
       livePreview: true,
-      plugins: [createGfmPreset(), createSearchPlugin()]
+      plugins: [createGfmPreset(), createSearchPlugin()],
     });
 
     try {
@@ -387,7 +378,7 @@ describe("@floatboat/nexus-plugin-search", () => {
 
       submitSearch(input, "RichNeedle");
       expect(readTableHighlightTexts(highlightSupport.registry, "selected")).toEqual([
-        "RichNeedle"
+        "RichNeedle",
       ]);
 
       submitSearch(input, "bc");
@@ -403,12 +394,12 @@ describe("@floatboat/nexus-plugin-search", () => {
 
       submitSearch(input, "RepeatedLabel");
       expect(readTableHighlightTexts(highlightSupport.registry, "selected")).toEqual([
-        "RepeatedLabel"
+        "RepeatedLabel",
       ]);
 
       submitSearch(input, "CodeNeedle");
       expect(readTableHighlightTexts(highlightSupport.registry, "selected")).toEqual([
-        "CodeNeedle"
+        "CodeNeedle",
       ]);
     } finally {
       editor.destroy();
@@ -425,7 +416,7 @@ describe("@floatboat/nexus-plugin-search", () => {
       container,
       initialValue: "| Value |\n| --- |\n| Label |",
       livePreview: true,
-      plugins: [createGfmPreset(), createSearchPlugin()]
+      plugins: [createGfmPreset(), createSearchPlugin()],
     });
 
     try {
@@ -454,13 +445,13 @@ describe("@floatboat/nexus-plugin-search", () => {
       container,
       initialValue: "| Value |\n| --- |\n| Label |",
       livePreview: true,
-      plugins: [createGfmPreset(), createSearchPlugin()]
+      plugins: [createGfmPreset(), createSearchPlugin()],
     });
 
     try {
       const input = openSearchPanel(container);
       const regexpField = container.querySelector<HTMLInputElement>(
-        '[data-test-id="markdown-search-regexp-toggle"]'
+        '[data-test-id="markdown-search-regexp-toggle"]',
       );
       expect(regexpField).not.toBeNull();
       regexpField!.checked = true;
@@ -485,19 +476,19 @@ describe("@floatboat/nexus-plugin-search", () => {
     const secondContainer = document.createElement("div");
     document.body.append(firstContainer, secondContainer);
     const initialStyleCount = document.querySelectorAll(
-      "style[data-nexus-table-search-highlight]"
+      "style[data-nexus-table-search-highlight]",
     ).length;
     const firstEditor = createEditor({
       container: firstContainer,
       initialValue: "| Value |\n| --- |\n| FirstNeedle |",
       livePreview: true,
-      plugins: [createGfmPreset(), createSearchPlugin()]
+      plugins: [createGfmPreset(), createSearchPlugin()],
     });
     const secondEditor = createEditor({
       container: secondContainer,
       initialValue: "| Value |\n| --- |\n| SecondNeedle |",
       livePreview: true,
-      plugins: [createGfmPreset(), createSearchPlugin()]
+      plugins: [createGfmPreset(), createSearchPlugin()],
     });
 
     try {
@@ -506,28 +497,28 @@ describe("@floatboat/nexus-plugin-search", () => {
 
       expect(readTableHighlightTexts(highlightSupport.registry, "selected").sort()).toEqual([
         "FirstNeedle",
-        "SecondNeedle"
+        "SecondNeedle",
       ]);
-      expect(
-        document.querySelectorAll("style[data-nexus-table-search-highlight]").length
-      ).toBe(initialStyleCount + 2);
+      expect(document.querySelectorAll("style[data-nexus-table-search-highlight]").length).toBe(
+        initialStyleCount + 2,
+      );
 
       firstEditor.destroy();
       expect(readTableHighlightTexts(highlightSupport.registry, "selected")).toEqual([
-        "SecondNeedle"
+        "SecondNeedle",
       ]);
-      expect(
-        document.querySelectorAll("style[data-nexus-table-search-highlight]").length
-      ).toBe(initialStyleCount + 1);
+      expect(document.querySelectorAll("style[data-nexus-table-search-highlight]").length).toBe(
+        initialStyleCount + 1,
+      );
 
       secondContainer
         .querySelector<HTMLButtonElement>('[data-test-id="markdown-search-close"]')
         ?.click();
       expect(readTableHighlightTexts(highlightSupport.registry, "selected")).toEqual([]);
       expect(readTableHighlightTexts(highlightSupport.registry, "match")).toEqual([]);
-      expect(
-        document.querySelectorAll("style[data-nexus-table-search-highlight]").length
-      ).toBe(initialStyleCount);
+      expect(document.querySelectorAll("style[data-nexus-table-search-highlight]").length).toBe(
+        initialStyleCount,
+      );
     } finally {
       firstEditor.destroy();
       secondEditor.destroy();
@@ -537,7 +528,7 @@ describe("@floatboat/nexus-plugin-search", () => {
     }
 
     expect(document.querySelectorAll("style[data-nexus-table-search-highlight]").length).toBe(
-      initialStyleCount
+      initialStyleCount,
     );
   });
 
@@ -551,10 +542,10 @@ describe("@floatboat/nexus-plugin-search", () => {
         createSearchPlugin({
           labels: {
             find: "查找",
-            next: "下一个"
-          }
-        })
-      ]
+            next: "下一个",
+          },
+        }),
+      ],
     });
 
     const content = container.querySelector<HTMLElement>(".cm-content");
@@ -565,8 +556,8 @@ describe("@floatboat/nexus-plugin-search", () => {
         code: "KeyF",
         metaKey: true,
         bubbles: true,
-        cancelable: true
-      })
+        cancelable: true,
+      }),
     );
     if (!container.querySelector('[data-test-id="markdown-search-bar"]')) {
       content?.dispatchEvent(
@@ -575,25 +566,33 @@ describe("@floatboat/nexus-plugin-search", () => {
           code: "KeyF",
           ctrlKey: true,
           bubbles: true,
-          cancelable: true
-        })
+          cancelable: true,
+        }),
       );
     }
 
     const panel = container.querySelector<HTMLElement>('[data-test-id="markdown-search-bar"]');
-    const input = container.querySelector<HTMLInputElement>('[data-test-id="markdown-search-input"]');
+    const input = container.querySelector<HTMLInputElement>(
+      '[data-test-id="markdown-search-input"]',
+    );
     expect(panel).not.toBeNull();
     expect(input).not.toBeNull();
     expect(input?.placeholder).toBe("查找");
-    const nextButton = container.querySelector<HTMLButtonElement>('[data-test-id="markdown-search-next"]');
-    const nextTooltip = container.querySelector<HTMLElement>('[data-test-id="markdown-search-next-tooltip"]');
+    const nextButton = container.querySelector<HTMLButtonElement>(
+      '[data-test-id="markdown-search-next"]',
+    );
+    const nextTooltip = container.querySelector<HTMLElement>(
+      '[data-test-id="markdown-search-next-tooltip"]',
+    );
     const replaceToggle = container.querySelector<HTMLButtonElement>(
-      '[data-test-id="markdown-search-toggle-replace"]'
+      '[data-test-id="markdown-search-toggle-replace"]',
     );
     const replaceToggleTooltip = container.querySelector<HTMLElement>(
-      '[data-test-id="markdown-search-toggle-replace-tooltip"]'
+      '[data-test-id="markdown-search-toggle-replace-tooltip"]',
     );
-    const replaceRow = container.querySelector<HTMLDivElement>('[data-test-id="markdown-search-replace-row"]');
+    const replaceRow = container.querySelector<HTMLDivElement>(
+      '[data-test-id="markdown-search-replace-row"]',
+    );
     expect(nextButton?.textContent).toBe("");
     expect(nextButton?.title).toBe("");
     expect(nextButton?.getAttribute("aria-label")).toBe("下一个");
@@ -631,7 +630,7 @@ describe("@floatboat/nexus-plugin-search", () => {
     const editor = createEditor({
       container,
       initialValue: "alpha beta alpha",
-      plugins: [createSearchPlugin()]
+      plugins: [createSearchPlugin()],
     });
 
     const content = container.querySelector<HTMLElement>(".cm-content");
@@ -641,8 +640,8 @@ describe("@floatboat/nexus-plugin-search", () => {
         code: "KeyF",
         metaKey: true,
         bubbles: true,
-        cancelable: true
-      })
+        cancelable: true,
+      }),
     );
     if (!container.querySelector('[data-test-id="markdown-search-bar"]')) {
       content?.dispatchEvent(
@@ -651,12 +650,14 @@ describe("@floatboat/nexus-plugin-search", () => {
           code: "KeyF",
           ctrlKey: true,
           bubbles: true,
-          cancelable: true
-        })
+          cancelable: true,
+        }),
       );
     }
 
-    const input = container.querySelector<HTMLInputElement>('[data-test-id="markdown-search-input"]');
+    const input = container.querySelector<HTMLInputElement>(
+      '[data-test-id="markdown-search-input"]',
+    );
     expect(input).not.toBeNull();
     input!.value = "beta";
     input!.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
@@ -665,8 +666,8 @@ describe("@floatboat/nexus-plugin-search", () => {
         key: "Enter",
         code: "Enter",
         bubbles: true,
-        cancelable: true
-      })
+        cancelable: true,
+      }),
     );
 
     const selection = editor.getSelection();
@@ -678,7 +679,9 @@ describe("@floatboat/nexus-plugin-search", () => {
   });
 
   it("keeps existing Enter navigation when search history is disabled", () => {
-    const harness = setupSearchPanel({ history: false } as Parameters<typeof createSearchPlugin>[0]);
+    const harness = setupSearchPanel({ history: false } as Parameters<
+      typeof createSearchPlugin
+    >[0]);
 
     submitSearch(harness.input, "beta");
 
@@ -751,7 +754,7 @@ describe("@floatboat/nexus-plugin-search", () => {
       getItem: vi.fn(() => {
         throw new Error("read failed");
       }),
-      setItem: vi.fn()
+      setItem: vi.fn(),
     };
     const harness = setupSearchPanel(historyOptions({ storage }));
 
@@ -770,7 +773,7 @@ describe("@floatboat/nexus-plugin-search", () => {
       getItem: vi.fn(() => "[]"),
       setItem: vi.fn(() => {
         throw new Error("write failed");
-      })
+      }),
     };
     const harness = setupSearchPanel(historyOptions({ storage }));
 
@@ -813,7 +816,9 @@ describe("@floatboat/nexus-plugin-search", () => {
   });
 
   it("does not swallow ArrowUp or ArrowDown when search history is disabled", () => {
-    const harness = setupSearchPanel({ history: false } as Parameters<typeof createSearchPlugin>[0]);
+    const harness = setupSearchPanel({ history: false } as Parameters<
+      typeof createSearchPlugin
+    >[0]);
 
     const up = pressInputArrow(harness.input, "ArrowUp");
     const down = pressInputArrow(harness.input, "ArrowDown");
@@ -828,13 +833,13 @@ describe("@floatboat/nexus-plugin-search", () => {
     const storage = createMemoryHistoryStorage(JSON.stringify(["alpha"]));
     const harness = setupSearchPanel(historyOptions({ storage }));
     const caseField = harness.container.querySelector<HTMLInputElement>(
-      '[data-test-id="markdown-search-case-toggle"]'
+      '[data-test-id="markdown-search-case-toggle"]',
     );
     const regexpField = harness.container.querySelector<HTMLInputElement>(
-      '[data-test-id="markdown-search-regexp-toggle"]'
+      '[data-test-id="markdown-search-regexp-toggle"]',
     );
     const wholeWordField = harness.container.querySelector<HTMLInputElement>(
-      '[data-test-id="markdown-search-word-toggle"]'
+      '[data-test-id="markdown-search-word-toggle"]',
     );
     expect(caseField).not.toBeNull();
     expect(regexpField).not.toBeNull();
@@ -869,10 +874,10 @@ describe("@floatboat/nexus-plugin-search", () => {
         createSearchPlugin({
           labels: {
             replaceNext: "",
-            replaceAll: " "
-          }
-        })
-      ]
+            replaceAll: " ",
+          },
+        }),
+      ],
     });
 
     const content = container.querySelector<HTMLElement>(".cm-content");
@@ -882,8 +887,8 @@ describe("@floatboat/nexus-plugin-search", () => {
         code: "KeyF",
         metaKey: true,
         bubbles: true,
-        cancelable: true
-      })
+        cancelable: true,
+      }),
     );
     if (!container.querySelector('[data-test-id="markdown-search-bar"]')) {
       content?.dispatchEvent(
@@ -892,16 +897,22 @@ describe("@floatboat/nexus-plugin-search", () => {
           code: "KeyF",
           ctrlKey: true,
           bubbles: true,
-          cancelable: true
-        })
+          cancelable: true,
+        }),
       );
     }
 
-    const replaceButton = container.querySelector<HTMLButtonElement>('[data-test-id="markdown-search-replace"]');
-    const replaceTooltip = container.querySelector<HTMLElement>('[data-test-id="markdown-search-replace-tooltip"]');
-    const replaceAllButton = container.querySelector<HTMLButtonElement>('[data-test-id="markdown-search-replace-all"]');
+    const replaceButton = container.querySelector<HTMLButtonElement>(
+      '[data-test-id="markdown-search-replace"]',
+    );
+    const replaceTooltip = container.querySelector<HTMLElement>(
+      '[data-test-id="markdown-search-replace-tooltip"]',
+    );
+    const replaceAllButton = container.querySelector<HTMLButtonElement>(
+      '[data-test-id="markdown-search-replace-all"]',
+    );
     const replaceAllTooltip = container.querySelector<HTMLElement>(
-      '[data-test-id="markdown-search-replace-all-tooltip"]'
+      '[data-test-id="markdown-search-replace-all-tooltip"]',
     );
     expect(replaceButton?.getAttribute("aria-label")).toBe("Replace");
     expect(replaceTooltip?.textContent).toBe("Replace");
@@ -915,7 +926,7 @@ describe("@floatboat/nexus-plugin-search", () => {
   describe("fuzzy search", () => {
     function enableFuzzy(harness: ReturnType<typeof setupSearchPanel>): HTMLInputElement {
       const fuzzyField = harness.container.querySelector<HTMLInputElement>(
-        '[data-test-id="markdown-search-fuzzy-toggle"]'
+        '[data-test-id="markdown-search-fuzzy-toggle"]',
       );
       expect(fuzzyField).not.toBeNull();
       fuzzyField!.checked = true;
@@ -925,15 +936,20 @@ describe("@floatboat/nexus-plugin-search", () => {
 
     function selectionRange(harness: ReturnType<typeof setupSearchPanel>): [number, number] {
       const selection = harness.editor.getSelection();
-      return [Math.min(selection.anchor, selection.head), Math.max(selection.anchor, selection.head)];
+      return [
+        Math.min(selection.anchor, selection.head),
+        Math.max(selection.anchor, selection.head),
+      ];
     }
 
     it("renders a Fuzzy checkbox with an accessible name and overridable label", () => {
       const highlightSupport = installCssHighlightMock();
-      const harness = setupSearchPanel({ labels: { fuzzy: "近似" } } as Parameters<typeof createSearchPlugin>[0]);
+      const harness = setupSearchPanel({ labels: { fuzzy: "近似" } } as Parameters<
+        typeof createSearchPlugin
+      >[0]);
 
       const fuzzyField = harness.container.querySelector<HTMLInputElement>(
-        '[data-test-id="markdown-search-fuzzy-toggle"]'
+        '[data-test-id="markdown-search-fuzzy-toggle"]',
       );
       expect(fuzzyField).not.toBeNull();
       expect(fuzzyField!.getAttribute("aria-label")).toBe("近似");
@@ -952,10 +968,10 @@ describe("@floatboat/nexus-plugin-search", () => {
       submitSearch(harness.input, "cplt");
 
       const matchEntries = Array.from(highlightSupport.registry.entries()).filter(
-        ([name]) => name.startsWith(FUZZY_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith("-match")
+        ([name]) => name.startsWith(FUZZY_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith("-match"),
       );
       const selectedEntries = Array.from(highlightSupport.registry.entries()).filter(
-        ([name]) => name.startsWith(FUZZY_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith("-selected")
+        ([name]) => name.startsWith(FUZZY_SEARCH_HIGHLIGHT_PREFIX) && name.endsWith("-selected"),
       );
 
       // "cplt" has two non-overlapping fuzzy matches -> one `match` highlight and
@@ -972,7 +988,7 @@ describe("@floatboat/nexus-plugin-search", () => {
       const selection = harness.editor.getSelection();
       const selectedText = docText.slice(
         Math.min(selection.anchor, selection.head),
-        Math.max(selection.anchor, selection.head)
+        Math.max(selection.anchor, selection.head),
       );
       expect(selectedText).toBe("commandPalet");
 
@@ -984,10 +1000,10 @@ describe("@floatboat/nexus-plugin-search", () => {
       const harness = setupSearchPanel({}, "al al al");
 
       const nextButton = harness.container.querySelector<HTMLButtonElement>(
-        '[data-test-id="markdown-search-next"]'
+        '[data-test-id="markdown-search-next"]',
       );
       const prevButton = harness.container.querySelector<HTMLButtonElement>(
-        '[data-test-id="markdown-search-prev"]'
+        '[data-test-id="markdown-search-prev"]',
       );
       expect(nextButton).not.toBeNull();
       expect(prevButton).not.toBeNull();
@@ -1029,7 +1045,11 @@ describe("@floatboat/nexus-plugin-search", () => {
       // Three non-overlapping "al" matches -> three selection ranges.
       expect(selection.ranges.length).toBe(3);
       const spans = selection.ranges.map(
-        (range) => [Math.min(range.anchor, range.head), Math.max(range.anchor, range.head)] as [number, number]
+        (range) =>
+          [Math.min(range.anchor, range.head), Math.max(range.anchor, range.head)] as [
+            number,
+            number,
+          ],
       );
       expect(spans).toContainEqual([0, 2]);
       expect(spans).toContainEqual([3, 5]);
@@ -1042,7 +1062,7 @@ describe("@floatboat/nexus-plugin-search", () => {
       const harness = setupSearchPanel({}, "commandPalette");
 
       const regexpField = harness.container.querySelector<HTMLInputElement>(
-        '[data-test-id="markdown-search-regexp-toggle"]'
+        '[data-test-id="markdown-search-regexp-toggle"]',
       );
       regexpField!.checked = true;
       regexpField!.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));

@@ -127,7 +127,7 @@ function isBoundary(text: string, pos: number): boolean {
 function matchSubsequence(
   normalizedQuery: string,
   normalizedText: string,
-  fromIndex: number
+  fromIndex: number,
 ): number[] | null {
   const positions: number[] = [];
   let textIndex = fromIndex;
@@ -169,7 +169,7 @@ function matchSubsequence(
 function matchBestSubsequence(
   normalizedQuery: string,
   normalizedText: string,
-  originalText: string
+  originalText: string,
 ): number[] | null {
   const m = normalizedQuery.length;
   const n = normalizedText.length;
@@ -178,7 +178,9 @@ function matchBestSubsequence(
   }
 
   const NEGATIVE_INFINITY = Number.NEGATIVE_INFINITY;
-  const dp: number[][] = Array.from({ length: m }, () => new Array<number>(n).fill(NEGATIVE_INFINITY));
+  const dp: number[][] = Array.from({ length: m }, () =>
+    new Array<number>(n).fill(NEGATIVE_INFINITY),
+  );
   const back: number[][] = Array.from({ length: m }, () => new Array<number>(n).fill(-1));
 
   for (let j = 0; j < n; j++) {
@@ -287,7 +289,7 @@ function scorePositions(text: string, positions: number[]): number {
 export function fuzzyMatch(
   query: string,
   text: string,
-  opts: FuzzyOptions = {}
+  opts: FuzzyOptions = {},
 ): FuzzyMatch | null {
   if (!query) {
     return null;
@@ -311,7 +313,7 @@ export function fuzzyMatch(
     from,
     to,
     text: text.slice(from, to),
-    positions
+    positions,
   };
 }
 
@@ -326,7 +328,7 @@ export function fuzzyMatch(
 export function findFuzzyMatches(
   doc: string,
   query: string,
-  opts: FuzzyOptions = {}
+  opts: FuzzyOptions = {},
 ): SearchMatch[] {
   const matches: SearchMatch[] = [];
   if (!query) {
@@ -350,7 +352,7 @@ export function findFuzzyMatches(
     matches.push({
       from,
       to,
-      text: doc.slice(from, to)
+      text: doc.slice(from, to),
     });
     start = to;
   }
@@ -368,7 +370,7 @@ export function replaceAllFuzzyMatches(
   doc: string,
   query: string,
   replacement: string,
-  opts: FuzzyOptions = {}
+  opts: FuzzyOptions = {},
 ): string {
   const matches = findFuzzyMatches(doc, query, opts);
   if (matches.length === 0) {
