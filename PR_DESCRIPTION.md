@@ -29,6 +29,11 @@ Adds a dependency-free fuzzy matching mode to `@floatboat/nexus-plugin-search`
 - Fuzzy match results are memoized in the editor state by `(document, query,
   case-sensitivity)`, so arrow-key navigation and selection changes no longer
   recompute the whole document on every keystroke. The cache invalidates on edit.
+- Engineering hygiene: adds ESLint (flat config, `no-explicit-any` enforced as an
+  error) and Prettier configs plus `lint` / `format` / `typecheck` scripts to the
+  package. The linter immediately caught and removed two dead-code sites (an unused
+  `openSearchPanel` import and an unused test helper), then Prettier formatted the
+  sources. Aligns with the product-strategy report's N7 guardrail.
 
 ## Motivation
 
@@ -38,8 +43,9 @@ supply-chain surface and deterministic, testable scoring.
 
 ## Testing
 
-- `packages/plugin-search/test/fuzzy.test.ts`: 16 unit tests (hit/no-hit, case
-  sensitivity, positions, score ordering, boundaries, non-overlap, replace).
+- `packages/plugin-search/test/fuzzy.test.ts`: 21 unit tests (hit/no-hit, case
+  sensitivity, positions, score ordering, boundaries, non-overlap, replace,
+  bestMatch).
 - `packages/plugin-search/test/plugin-search.test.ts`: panel integration tests
   (toggle, mutual exclusion, CSS ::highlight registration, navigation wrap,
   select-all, non-fuzzy unchanged).
