@@ -22,6 +22,13 @@ Adds a dependency-free fuzzy matching mode to `@floatboat/nexus-plugin-search`
   `getCssHighlightSupport()` / `TableSearchHighlighter` registry + style pattern.
 - Fuzzy-aware Next/Previous navigation (document order, wraps at boundaries) and
   Select-all multi-range selection.
+- `fuzzyMatch` gains a `bestMatch` option: a small dynamic program returns the
+  globally highest-scoring subsequence alignment (instead of the default leftmost
+  match) for ranking candidates such as a command palette. Default off — no
+  change to the deterministic document-order navigation used in the panel.
+- Fuzzy match results are memoized in the editor state by `(document, query,
+  case-sensitivity)`, so arrow-key navigation and selection changes no longer
+  recompute the whole document on every keystroke. The cache invalidates on edit.
 
 ## Motivation
 
@@ -36,7 +43,7 @@ supply-chain surface and deterministic, testable scoring.
 - `packages/plugin-search/test/plugin-search.test.ts`: panel integration tests
   (toggle, mutual exclusion, CSS ::highlight registration, navigation wrap,
   select-all, non-fuzzy unchanged).
-- Full suite: 56 passed. `pnpm -r exec tsc --noEmit` green; `tsup` build green.
+- Full suite: 61 passed. `pnpm -r exec tsc --noEmit` green; `tsup` build green.
 
 ## OpenSpec
 
