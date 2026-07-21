@@ -87,9 +87,10 @@ fuzzyMatch("cplt", "commandPalette");
 findFuzzyMatches("alpha beta alpha", "al");
 // → [{ from: 0, to: 2, text: "al" }, { from: 11, to: 13, text: "al" }]
 
-// Replace every fuzzy match.
+// Replace every fuzzy match (each replacement spans the contiguous run the
+// subsequence covers, so "scatter" → "sXter").
 replaceAllFuzzyMatches("cat scatter cat", "ct", "X");
-// → "X sXtter X"
+// → "X sXter X"
 ```
 
 The matcher is deterministic: `fuzzyMatch` returns the leftmost, non-backtracking

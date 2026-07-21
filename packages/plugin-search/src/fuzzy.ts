@@ -81,6 +81,9 @@ function isBoundary(text: string, pos: number): boolean {
   const prev = text[pos - 1];
   const curr = text[pos];
 
+  // Separator / code character immediately before (space, tab, newline, `_`,
+  // `-`, `.`, `/`, `(`, `[`, `:`). This already covers kebab-case (`-`/`_`
+  // followed by any character), so no extra branch is required.
   if (isBoundaryChar(prev)) {
     return true;
   }
@@ -88,11 +91,77 @@ function isBoundary(text: string, pos: number): boolean {
   if (isLowerCase(prev) && isUpperCase(curr)) {
     return true;
   }
-  // kebab-case: `-`/`_` followed by a letter.
-  if ((prev === "-" || prev === "_") && /[a-zA-Z]/.test(curr)) {
-    return true;
-  }
   return false;
+}
+
+/**
+ * Match `query` as a subsequence of `text`.
+ *
+ * Returns `null` when `query` is empty or not a subsequence of `text`.
+ * Otherwise returns the first (leftmost, non-backtracking) subsequence match,
+ * which makes `positions`, `from`, `to` and `score` fully deterministic and
+ * therefore trivially testable.
+ */
+/**
+ * Find `query` as a leftmost, non-backtracking subsequence of `text`, where
+ * both are ALREADY normalized (lower-cased unless case-sensitive). `fromIndex`
+ * lets the caller resume scanning inside `text` without re-allocating a slice
+ * or re-normalizing.
+ *
+ * Returns the absolute character offsets of the matched characters, or `null`
+ * when `query` is not a subsequence of `text[fromIndex..]`.
+ */
+function matchSubsequence(
+  normalizedQuery: string,
+  normalizedText: string,
+  fromIndex: number
+): number[] | null {
+  const positions: number[] = [];
+  let textIndex = fromIndex;
+  for (let queryIndex = 0; queryIndex < normalizedQuery.length; queryIndex++) {
+    const target = normalizedQuery[queryIndex];
+    let found = -1;
+    for (; textIndex < normalizedText.length; textIndex++) {
+      if (normalizedText[textIndex] === target) {
+        found = textIndex;
+        break;
+      }
+    }
+    if (found === -1) {
+      return null;
+    }
+    positions.push(found);
+    textIndex = found + 1;
+  }
+  return positions;
+}
+
+/**
+ * Score a matched subsequence. `text` is the ORIGINAL (non-normalized) string so
+ * that camelCase / boundary detection sees real casing.
+ */
+function scorePositions(text: string, positions: number[]): number {
+  let score = 0;
+  for (let i = 0; i < positions.length; i++) {
+    score += BASE_HIT;
+    if (i === 0) {
+      // The first matched character always earns the first-char bonus. A
+      // leading camelCase / kebab match still scores BONUS_BOUNDARY below.
+      score += BONUS_FIRST_CHAR;
+    } else {
+      if (positions[i] === positions[i - 1] + 1) {
+        score += BONUS_CONSECUTIVE;
+      }
+      const gap = positions[i] - positions[i - 1] - 1;
+      if (gap > 0) {
+        score += gap * GAP_PENALTY;
+      }
+    }
+    if (isBoundary(text, positions[i])) {
+      score += BONUS_BOUNDARY;
+    }
+  }
+  return score;
 }
 
 /**
@@ -114,53 +183,15 @@ export function fuzzyMatch(
 
   const caseSensitive = opts.caseSensitive ?? false;
   const normalize = (value: string): string => (caseSensitive ? value : value.toLowerCase());
-  const normalizedQuery = normalize(query);
-  const normalizedText = normalize(text);
-
-  const positions: number[] = [];
-  let textIndex = 0;
-  for (let queryIndex = 0; queryIndex < normalizedQuery.length; queryIndex++) {
-    const target = normalizedQuery[queryIndex];
-    let found = -1;
-    for (; textIndex < normalizedText.length; textIndex++) {
-      if (normalizedText[textIndex] === target) {
-        found = textIndex;
-        break;
-      }
-    }
-    if (found === -1) {
-      return null;
-    }
-    positions.push(found);
-    textIndex = found + 1;
-  }
-
-  let score = 0;
-  for (let i = 0; i < positions.length; i++) {
-    score += BASE_HIT;
-    if (i === 0) {
-      // The first matched character always earns the first-char bonus. Its
-      // boundary bonus (if any) is handled by the `isBoundary` check below, so
-      // a leading camelCase/kebab match still scores `BONUS_BOUNDARY`.
-      score += BONUS_FIRST_CHAR;
-    } else {
-      if (positions[i] === positions[i - 1] + 1) {
-        score += BONUS_CONSECUTIVE;
-      }
-      const gap = positions[i] - positions[i - 1] - 1;
-      if (gap > 0) {
-        score += gap * GAP_PENALTY;
-      }
-    }
-    if (isBoundary(text, positions[i])) {
-      score += BONUS_BOUNDARY;
-    }
+  const positions = matchSubsequence(normalize(query), normalize(text), 0);
+  if (!positions) {
+    return null;
   }
 
   const from = positions[0];
   const to = positions[positions.length - 1] + 1;
   return {
-    score,
+    score: scorePositions(text, positions),
     from,
     to,
     text: text.slice(from, to),
@@ -171,9 +202,9 @@ export function fuzzyMatch(
 /**
  * Find every non-overlapping fuzzy match in `doc`, in document order.
  *
- * From `start = 0`, `fuzzyMatch` is run against `doc.slice(start)`; when a match
- * is found it is recorded (shifted back to absolute offsets) and `start` is
- * advanced past the match, otherwise `start` advances by one. Returns `[]` when
+ * `doc` and `query` are normalized exactly once; the inner scan resumes from the
+ * previous match end without re-slicing or re-normalizing, so cost is roughly
+ * linear in the document length rather than quadratic. Returns `[]` when
  * `query` is empty or no match exists.
  */
 export function findFuzzyMatches(
@@ -186,19 +217,26 @@ export function findFuzzyMatches(
     return matches;
   }
 
+  const caseSensitive = opts.caseSensitive ?? false;
+  const normalize = (value: string): string => (caseSensitive ? value : value.toLowerCase());
+  const normalizedQuery = normalize(query);
+  const normalizedDoc = normalize(doc);
+
   let start = 0;
   while (start < doc.length) {
-    const match = fuzzyMatch(query, doc.slice(start), opts);
-    if (!match) {
+    const positions = matchSubsequence(normalizedQuery, normalizedDoc, start);
+    if (!positions) {
       start += 1;
       continue;
     }
+    const from = positions[0];
+    const to = positions[positions.length - 1] + 1;
     matches.push({
-      from: start + match.from,
-      to: start + match.to,
-      text: match.text
+      from,
+      to,
+      text: doc.slice(from, to)
     });
-    start = start + match.to;
+    start = to;
   }
 
   return matches;
